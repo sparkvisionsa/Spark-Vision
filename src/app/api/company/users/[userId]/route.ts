@@ -10,7 +10,7 @@ const FORWARD_HEADERS = [
   "authorization",
   "content-type",
   "x-csrf-token",
-  "x-request-id",
+  "x-request-id", "x-sv-client-id",
 ] as const;
 
 function collectSetCookieHeaders(upstream: Response): string[] {

@@ -280,9 +280,11 @@ export function cacheHasFullPicAssetEntries(entries: PicAssetFolderEntry[]): boo
 export function fetchPicAssetDetail(
   projectId: string,
   subProjectId: string,
+  /** Never joins a request already running: it may have been answered before the latest change. */
+  options: { fresh?: boolean } = {},
 ): Promise<{ sub: MvSubProject; picAsset: PicAsset | null } | null> {
   const key = `${projectId}:${subProjectId}`;
-  const current = picAssetDetailInFlight.get(key);
+  const current = options.fresh ? undefined : picAssetDetailInFlight.get(key);
   if (current) return current;
   const request = (async () => {
     const r = await fetchWithRetry(

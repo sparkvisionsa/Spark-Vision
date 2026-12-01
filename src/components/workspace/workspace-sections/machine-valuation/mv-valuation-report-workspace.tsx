@@ -13,6 +13,8 @@ import {
 } from "react";
 import { getUploads } from "@/lib/mv-background-uploads";
 import { fetchAttachmentSnapshot, watchAttachmentSnapshot, attachmentFields, type AttachmentSnapshot } from "@/lib/mv-attachment-sync";
+import { settleMvMediaWrites } from "@/lib/mv-media-writes";
+import { useMvLiveRefresh } from "./mv-realtime";
 import { attachmentKnownIds } from "@/lib/mv-attachment-uploads";
 import { systemArabicFont as reportFont } from "@/lib/system-fonts";
 import {
@@ -1683,6 +1685,21 @@ function stableReportMediaUrl(url: string): string {
  * كانت صور التطبيق تُفرض كمصدر وحيد وتُحوَّل القيم الناقصة إلى false فتمسح اختيار GridFS.
  * السياسة: الصورة تظهر في التقرير إذا كانت محدّدة في أي من المصدرين (OR).
  */
+/** Same images, same order, same report selection: a live refresh then changes nothing on screen. */
+function sameReportMediaRows(a: MvDriveFile[], b: MvDriveFile[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((file, index) => {
+    const other = b[index]!;
+    return (
+      file._id === other._id &&
+      file.name === other.name &&
+      (file.includeInReport === true) === (other.includeInReport === true) &&
+      (file as MvDriveFile & { sourceUrl?: string }).sourceUrl ===
+        (other as MvDriveFile & { sourceUrl?: string }).sourceUrl
+    );
+  });
+}
+
 function mergeReportAssetMediaRows(
   driveRows: MvDriveFile[],
   picRows: (MvDriveFile & { sourceUrl?: string })[],
@@ -1894,9 +1911,12 @@ export default function MvValuationReportWorkspace({
   const beforeWordMergeRef = useRef<() => Promise<void>>(async () => undefined);
   const draftModeOverrideRef = useRef<boolean | null>(null);
   const [files, setFiles] = useState<MvDriveFile[]>(() => initialFiles);
+  const filesRef = useRef(files);
+  filesRef.current = files;
   const [loading, setLoading] = useState(() => initialProject == null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [reportMediaLoading, setReportMediaLoading] = useState(false);
+  /** True from the first render until the asset image list has been read from the server. */
+  const [reportMediaLoading, setReportMediaLoading] = useState(true);
   const [valuationAccountStore, setValuationAccountStore] =
     useState<MvValuationAccountingStore>(() => emptyValuationAccountingStore());
   const [clientDocumentsStore, setClientDocumentsStore] =
@@ -2042,6 +2062,13 @@ export default function MvValuationReportWorkspace({
   const reportImageWarmKeyRef = useRef("");
   const loadRunRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
+  /** Whether the full asset image list is in: an export must never start before "ready". */
+  const assetMediaStateRef = useRef<"loading" | "ready" | "failed">("loading");
+  const assetMediaTaskRef = useRef<Promise<boolean> | null>(null);
+  /** Live refresh of the image list in flight, if any: an export lets it finish first. */
+  const assetMediaRefreshRef = useRef<Promise<boolean> | null>(null);
+  /** Asset folders from the last project summary; null until one arrives. */
+  const previewSubsRef = useRef<MvSubProject[] | null>(null);
   const [reportSaving, setReportSaving] = useState(false);
   /** Toggles the right-side floating settings drawer (page metrics + images). */
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
@@ -2102,6 +2129,209 @@ export default function MvValuationReportWorkspace({
     setImageShadow(d.imageShadow);
   }, []);
 
+  /** Session copy of the asset images, shown until the server list arrives. */
+  const readCachedReportFiles = useCallback((): MvDriveFile[] => {
+    const cachedReportBundle = readMvWorkflowSessionJson<ValuationReportSessionBundle>(sessionKey);
+    const cachedAssetRows = readMvWorkflowSessionJson<{ rows?: MvDriveFile[] }>(
+      MV_WORKFLOW_SESSION.assetImageFiles(projectId),
+    );
+    return (
+      cachedReportBundle?.files ??
+      (Array.isArray(cachedAssetRows?.rows) ? cachedAssetRows.rows : [])
+    );
+  }, [projectId, sessionKey]);
+
+  /**
+   * Lists every asset image of the project. Uploaded files do not depend on the
+   * project summary, so they start loading at once; app photos wait for `subsReady`.
+   * Resolves true only when the whole list was read: exports wait on this task.
+   *
+   * `mode: "refresh"` is the live update after a change made elsewhere: it shows no
+   * loading state, replaces the list only once it is complete and really different,
+   * and resolves true only when it changed what the report shows.
+   */
+  const loadAssetMedia = useCallback(
+    (
+      runId: number,
+      signal: AbortSignal,
+      subsReady: Promise<MvSubProject[]>,
+      mode: "initial" | "refresh" = "initial",
+    ) => {
+      const background = mode === "refresh";
+      if (!background) {
+        assetMediaStateRef.current = "loading";
+        setReportMediaLoading(true);
+      }
+      const task = (async (): Promise<boolean> => {
+        // A deletion or selection made on the previous screen may still be running.
+        await settleMvMediaWrites(projectId);
+        if (runId !== loadRunRef.current) return false;
+        const cachedFiles = readCachedReportFiles();
+        const mergeWithCachedMedia = (incoming: MvDriveFile[]) => {
+          const seen = new Set(incoming.map((file) => file._id));
+          return dedupeReportMediaRows([
+            ...incoming,
+            ...cachedFiles.filter((file) => !seen.has(file._id)),
+          ]);
+        };
+        const driveRows: MvDriveFile[] = [];
+        let picRows: (MvDriveFile & { sourceUrl?: string })[] = [];
+        const publishPartialMedia = () => {
+          if (background || runId !== loadRunRef.current) return;
+          const next = mergeWithCachedMedia(mergeReportAssetMediaRows(driveRows, picRows));
+          startTransition(() => setFiles(next));
+        };
+
+        const loadDriveRowsProgressively = async () => {
+          const seenIds = new Set<string>();
+          const seenCursors = new Set<string>();
+          let cursor = "0";
+          let firstPage = true;
+          let completed = false;
+          while (!seenCursors.has(cursor)) {
+            seenCursors.add(cursor);
+            const limit = firstPage ? 100 : 250;
+            const query = new URLSearchParams({ cursor, limit: String(limit) });
+            const payload = await mvFetchJson<ReportAssetImageFilesPage | MvDriveFile[]>(
+              `/api/mv/projects/${encodeURIComponent(projectId)}/asset-image-files?${query.toString()}`,
+              { signal },
+              {
+                cacheKey: `asset-image-files-page:${projectId}:${cursor}:${limit}`,
+                cacheTtlMs: 2_000,
+                // Always the server's list: a cached page would bring back deleted images.
+                forceRefresh: true,
+                retries: 1,
+                retryBaseMs: 650,
+                timeoutMs: firstPage ? 12_000 : 18_000,
+                trackLoading: false,
+              },
+            );
+            if (runId !== loadRunRef.current) return;
+            const page: ReportAssetImageFilesPage = Array.isArray(payload)
+              ? { items: payload, nextCursor: null, hasMore: false, total: payload.length }
+              : {
+                  items: Array.isArray(payload.items) ? payload.items : [],
+                  nextCursor: typeof payload.nextCursor === "string" ? payload.nextCursor : null,
+                  hasMore: payload.hasMore === true,
+                  total: Number.isFinite(payload.total) ? payload.total : 0,
+                };
+            for (const row of page.items) {
+              if (!row?._id || seenIds.has(row._id)) continue;
+              seenIds.add(row._id);
+              driveRows.push(row);
+            }
+            publishPartialMedia();
+            firstPage = false;
+            if (!page.hasMore || !page.nextCursor) {
+              completed = true;
+              break;
+            }
+            cursor = page.nextCursor;
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 35));
+          }
+          if (!completed) throw new Error("report_asset_image_pagination_incomplete");
+        };
+
+        const loadPicRowsProgressively = async () => {
+          const previewSubs = await subsReady;
+          const photoSubs = previewSubs.filter((sub) => Boolean(sub.picAsset?._id));
+          for (let offset = 0; offset < photoSubs.length; offset += 40) {
+            const ids = photoSubs.slice(offset, offset + 40).map((sub) => sub._id);
+            const query = new URLSearchParams({ ids: ids.join(",") });
+            const payload = await mvFetchJson<{ items?: ReportPicAssetSubProject[] }>(
+              `/api/mv/projects/${encodeURIComponent(projectId)}/subproject-details?${query.toString()}`,
+              { signal },
+              {
+                retries: 1,
+                retryBaseMs: 700,
+                timeoutMs: 18_000,
+                trackLoading: false,
+              },
+            );
+            if (runId !== loadRunRef.current) return;
+            const rows = Array.isArray(payload.items) ? payload.items : [];
+            picRows = [...picRows, ...rows.flatMap((sub) => reportRowsFromPicAssetSubProject(projectId, sub))];
+            publishPartialMedia();
+            if (offset + 40 < photoSubs.length) {
+              await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+            }
+          }
+        };
+
+        const mediaResults = await Promise.allSettled([
+          loadDriveRowsProgressively(),
+          loadPicRowsProgressively(),
+        ]);
+        // A newer load owns the state now.
+        if (runId !== loadRunRef.current) return false;
+
+        const streamedMedia = mergeReportAssetMediaRows(driveRows, picRows);
+        const mediaComplete = mediaResults.every((result) => result.status === "fulfilled");
+        if (background) {
+          // A partial list would drop images that still exist: keep what is shown.
+          if (!mediaComplete || sameReportMediaRows(filesRef.current, streamedMedia)) return false;
+          setFiles(streamedMedia);
+          return true;
+        }
+        const merged = mediaComplete ? streamedMedia : mergeWithCachedMedia(streamedMedia);
+        setFiles(merged);
+        // Eagerly warm the image cache for the merged set so the preview renders
+        // with real images immediately instead of swapping in after the warm
+        // timer fires.
+        const eagerSources = merged
+          .map((f) => {
+            const fileWithSource = f as MvDriveFile & { sourceUrl?: string };
+            return (
+              fileWithSource.sourceUrl ||
+              `/api/mv/projects/${projectId}/files/${encodeURIComponent(String(fileWithSource._id))}/download`
+            );
+          })
+          .filter((src): src is string => Boolean(src));
+        const warmSources = eagerSources.slice(0, REPORT_PREVIEW_WARM_IMAGE_LIMIT);
+        if (warmSources.length > 0) {
+          void preloadReportImageCache(warmSources).then(() => {
+            if (runId === loadRunRef.current) setReportImageCacheVersion((v) => v + 1);
+          });
+        }
+        assetMediaStateRef.current = mediaComplete ? "ready" : "failed";
+        setReportMediaLoading(false);
+        return mediaComplete;
+      })();
+      if (background) {
+        assetMediaRefreshRef.current = task;
+        void task.finally(() => {
+          if (assetMediaRefreshRef.current === task) assetMediaRefreshRef.current = null;
+        });
+      } else {
+        assetMediaTaskRef.current = task;
+      }
+      return task;
+    },
+    [projectId, readCachedReportFiles],
+  );
+
+  /**
+   * Live: asset images added, deleted or (de)selected for the report somewhere else
+   * — another tab, another user, the inspection app. Rereads the folders and the
+   * image list; the report text and its unsaved edits are not touched.
+   */
+  const refreshAssetMediaLive = useCallback(async (): Promise<boolean> => {
+    if (assetMediaStateRef.current !== "ready") return false;
+    await settleMvMediaWrites(projectId);
+    const signal = loadAbortRef.current?.signal ?? new AbortController().signal;
+    const subsReady = mvFetchJson<{ subProjects?: MvSubProject[] }>(
+      `/api/mv/projects/${projectId}?picAssetMode=summary`,
+      { signal },
+      { cacheKey: `project-summary:${projectId}`, cacheTtlMs: 90_000, forceRefresh: true, trackLoading: false },
+    ).then((payload) => {
+      const subs = Array.isArray(payload?.subProjects) ? payload.subProjects : [];
+      previewSubsRef.current = subs;
+      return subs;
+    });
+    subsReady.catch(() => undefined);
+    return loadAssetMedia(loadRunRef.current, signal, subsReady, "refresh");
+  }, [loadAssetMedia, projectId]);
+
   const load = useCallback(async () => {
     const runId = ++loadRunRef.current;
     loadAbortRef.current?.abort();
@@ -2116,7 +2346,22 @@ export default function MvValuationReportWorkspace({
     const hasFastProject = reportSessionProject != null || summarySessionProject != null || projectRef.current != null;
     if (!hasFastProject) setLoading(true);
     setLoadError(null);
+
+    // Asset images start loading together with the project instead of after it.
+    let publishSubs: (subs: MvSubProject[]) => void = () => undefined;
+    let failSubs: (reason: unknown) => void = () => undefined;
+    const subsReady = new Promise<MvSubProject[]>((resolve, reject) => {
+      publishSubs = resolve;
+      failSubs = reject;
+    });
+    subsReady.catch(() => undefined);
+    void loadAssetMedia(runId, controller.signal, subsReady);
+
     try {
+      // The session copy above already paints the page; the folders and their images
+      // must come from the server, after any change still being saved.
+      await settleMvMediaWrites(projectId);
+      if (runId !== loadRunRef.current) return;
       const projectSummaryUrl = `/api/mv/projects/${projectId}?picAssetMode=summary`;
       const projectRequest = mvFetchJson<{ project?: MvProject; subProjects?: MvSubProject[] }>(
         projectSummaryUrl,
@@ -2124,6 +2369,7 @@ export default function MvValuationReportWorkspace({
         {
           cacheKey: `project-summary:${projectId}`,
           cacheTtlMs: 90_000,
+          forceRefresh: true,
           loadingLabel: t("report.loadingLabel"),
         },
       );
@@ -2146,20 +2392,10 @@ export default function MvValuationReportWorkspace({
             }
           : null;
 
-      const cachedReportBundle = readMvWorkflowSessionJson<ValuationReportSessionBundle>(sessionKey);
-      const cachedAssetRows = readMvWorkflowSessionJson<{ rows?: MvDriveFile[] }>(
-        MV_WORKFLOW_SESSION.assetImageFiles(projectId),
-      );
-      const cachedFiles =
-        cachedReportBundle?.files ??
-        (Array.isArray(cachedAssetRows?.rows) ? cachedAssetRows.rows : []);
-      const mergeWithCachedMedia = (incoming: MvDriveFile[]) => {
-        const seen = new Set(incoming.map((file) => file._id));
-        return dedupeReportMediaRows([
-          ...incoming,
-          ...cachedFiles.filter((file) => !seen.has(file._id)),
-        ]);
-      };
+      previewSubsRef.current = previewSubs;
+      publishSubs(previewSubs);
+
+      const cachedFiles = readCachedReportFiles();
       setProject((prev) => {
         const nextP = withFreshAttachments(quickProject ?? prev);
         const prevBundle = readMvWorkflowSessionJson<ValuationReportSessionBundle>(sessionKey) ?? {};
@@ -2178,162 +2414,16 @@ export default function MvValuationReportWorkspace({
         }
         return nextP;
       });
-      setLoading(false);
-      setReportMediaLoading(true);
-
-      let driveRows: MvDriveFile[] = [];
-      let picRows: (MvDriveFile & { sourceUrl?: string })[] = [];
-      const publishPartialMedia = () => {
-        if (runId !== loadRunRef.current) return;
-        const next = mergeWithCachedMedia(mergeReportAssetMediaRows(driveRows, picRows));
-        startTransition(() => setFiles(next));
-      };
-
-      const loadDriveRowsProgressively = async () => {
-        const seenIds = new Set<string>();
-        const seenCursors = new Set<string>();
-        let cursor = "0";
-        let firstPage = true;
-        let completed = false;
-        while (!seenCursors.has(cursor)) {
-          seenCursors.add(cursor);
-          const limit = firstPage ? 100 : 250;
-          const query = new URLSearchParams({ cursor, limit: String(limit) });
-          const payload = await mvFetchJson<ReportAssetImageFilesPage | MvDriveFile[]>(
-            `/api/mv/projects/${encodeURIComponent(projectId)}/asset-image-files?${query.toString()}`,
-            { signal: controller.signal },
-            {
-              cacheKey: `asset-image-files-page:${projectId}:${cursor}:${limit}`,
-              cacheTtlMs: 2_000,
-              retries: 1,
-              retryBaseMs: 650,
-              timeoutMs: firstPage ? 12_000 : 18_000,
-              trackLoading: false,
-            },
-          );
-          if (runId !== loadRunRef.current) return;
-          const page: ReportAssetImageFilesPage = Array.isArray(payload)
-            ? { items: payload, nextCursor: null, hasMore: false, total: payload.length }
-            : {
-                items: Array.isArray(payload.items) ? payload.items : [],
-                nextCursor: typeof payload.nextCursor === "string" ? payload.nextCursor : null,
-                hasMore: payload.hasMore === true,
-                total: Number.isFinite(payload.total) ? payload.total : 0,
-              };
-          for (const row of page.items) {
-            if (!row?._id || seenIds.has(row._id)) continue;
-            seenIds.add(row._id);
-            driveRows.push(row);
-          }
-          publishPartialMedia();
-          firstPage = false;
-          if (!page.hasMore || !page.nextCursor) {
-            completed = true;
-            break;
-          }
-          cursor = page.nextCursor;
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 35));
-        }
-        if (!completed) throw new Error("report_asset_image_pagination_incomplete");
-      };
-
-      const loadPicRowsProgressively = async () => {
-        const photoSubs = previewSubs.filter((sub) => Boolean(sub.picAsset?._id));
-        for (let offset = 0; offset < photoSubs.length; offset += 40) {
-          const ids = photoSubs.slice(offset, offset + 40).map((sub) => sub._id);
-          const query = new URLSearchParams({ ids: ids.join(",") });
-          const payload = await mvFetchJson<{ items?: ReportPicAssetSubProject[] }>(
-            `/api/mv/projects/${encodeURIComponent(projectId)}/subproject-details?${query.toString()}`,
-            { signal: controller.signal },
-            {
-              retries: 1,
-              retryBaseMs: 700,
-              timeoutMs: 18_000,
-              trackLoading: false,
-            },
-          );
-          if (runId !== loadRunRef.current) return;
-          const rows = Array.isArray(payload.items) ? payload.items : [];
-          picRows = [...picRows, ...rows.flatMap((sub) => reportRowsFromPicAssetSubProject(projectId, sub))];
-          publishPartialMedia();
-          if (offset + 40 < photoSubs.length) {
-            await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
-          }
-        }
-      };
-
-      const mediaResults = await Promise.allSettled([
-        loadDriveRowsProgressively(),
-        loadPicRowsProgressively(),
-      ]);
-
-      if (runId !== loadRunRef.current) return;
-      setReportMediaLoading(false);
-      const streamedMedia = mergeReportAssetMediaRows(driveRows, picRows);
-      const mediaComplete = mediaResults.every((result) => result.status === "fulfilled");
-      const merged = mediaComplete ? streamedMedia : mergeWithCachedMedia(streamedMedia);
-      setFiles(merged);
-      // Eagerly warm the image cache for the merged set so the preview renders
-      // with real images immediately instead of swapping in after the warm
-      // timer fires.
-      const eagerSources = merged
-        .map((f) => {
-          const fileWithSource = f as MvDriveFile & { sourceUrl?: string };
-          return (
-            fileWithSource.sourceUrl ||
-            `/api/mv/projects/${projectId}/files/${encodeURIComponent(String(fileWithSource._id))}/download`
-          );
-        })
-        .filter((src): src is string => Boolean(src));
-      const warmSources = eagerSources.slice(0, REPORT_PREVIEW_WARM_IMAGE_LIMIT);
-      if (warmSources.length > 0) {
-        void preloadReportImageCache(warmSources).then(() => {
-          if (runId === loadRunRef.current) setReportImageCacheVersion((v) => v + 1);
-        });
-      }
-      setProject((prev) => {
-        const nextP = withFreshAttachments(
-          fetchedProject
-            ? {
-                ...fetchedProject,
-                reportData: {
-                  ...(fetchedProject.reportData ?? {}),
-                  ...(draftModeOverrideRef.current === null
-                    ? {}
-                    : { reportPresentationDraft: draftModeOverrideRef.current }),
-                },
-              }
-            : prev,
-        );
-        const prevBundle = readMvWorkflowSessionJson<ValuationReportSessionBundle>(sessionKey) ?? {};
-        writeMvWorkflowSessionJson(sessionKey, {
-          ...prevBundle,
-          project: nextP,
-          // دفعة تمهيدية للجلسة فقط؛ بقية الصور تُستعاد تدريجيًا دون تجميد التخزين المتزامن.
-          files: merged.slice(0, 500),
-          fetchedAt: Date.now(),
-        });
-        if (nextP) {
-          writeMvWorkflowSessionJson(MV_WORKFLOW_SESSION.projectSummary(projectId), {
-            project: nextP,
-            subProjects: previewSubs,
-            fetchedAt: Date.now(),
-          });
-        }
-        return nextP;
-      });
     } catch (error) {
       if (runId === loadRunRef.current) {
         setLoadError(mvErrorMessage(error, t("report.loadFailed")));
       }
     } finally {
-      if (runId === loadRunRef.current) {
-        setLoading(false);
-        setReportMediaLoading(false);
-        if (loadAbortRef.current === controller) loadAbortRef.current = null;
-      }
+      // No-op once the folders were published; otherwise the image task stops waiting.
+      failSubs(new Error("report_project_summary_unavailable"));
+      if (runId === loadRunRef.current) setLoading(false);
     }
-  }, [projectId, sessionKey, withFreshAttachments]);
+  }, [loadAssetMedia, projectId, readCachedReportFiles, sessionKey, withFreshAttachments]);
 
   useEffect(() => {
     void load();
@@ -2680,6 +2770,26 @@ export default function MvValuationReportWorkspace({
     setPdfExportLabel(t("report.export.checkingAttachments"));
     let ready = false;
     try {
+      // Asset images are listed in the background after the page opens. Wait for the
+      // whole list (one retry if a page failed) so the report is never exported without them.
+      let reportChanged = false;
+      if (assetMediaStateRef.current !== "ready") {
+        setPdfExportLabel(t("report.export.loadingAssetImages"));
+        let loaded = assetMediaStateRef.current === "loading" ? await assetMediaTaskRef.current : false;
+        if (!loaded && previewSubsRef.current) {
+          loaded = await loadAssetMedia(
+            loadRunRef.current,
+            loadAbortRef.current?.signal ?? new AbortController().signal,
+            Promise.resolve(previewSubsRef.current),
+          );
+        }
+        if (!loaded) {
+          toast({ variant: "destructive", description: t("report.export.assetImagesLoadFailed") });
+          return false;
+        }
+        reportChanged = true;
+        setPdfExportLabel(t("report.export.checkingAttachments"));
+      }
       const localPending = getUploads().some(job => job.projectId === projectId && job.attachment && job.state !== "done");
       const response = await fetch(`/api/mv/projects/${encodeURIComponent(projectId)}/attachment-jobs`, { credentials: "include", cache: "no-store" });
       if (!response.ok) throw new Error(t("report.export.attachmentsCheckOffline"));
@@ -2688,13 +2798,17 @@ export default function MvValuationReportWorkspace({
         toast({ description: t("report.export.attachmentsPending") });
         return false;
       }
-      if (await refreshAttachments()) {
+      // Last reading of the image list: what is exported is what the server holds now.
+      if (await assetMediaRefreshRef.current) reportChanged = true;
+      if (await refreshAssetMediaLive()) reportChanged = true;
+      if (await refreshAttachments()) reportChanged = true;
+      if (reportChanged) {
         setPdfExportProgress(2);
         setPdfExportLabel(t("report.export.refreshingAttachments"));
-        // Let React commit the refreshed attachments, then wait for the pages to settle.
-        await sleep(150);
+        // Let React commit the refreshed images, then wait for the pages to settle.
+        await sleep(250);
         const root = reportPdfRef.current;
-        if (root) await waitForReportStableLayout(root, 2500);
+        if (root) await waitForReportStableLayout(root, 4000);
       }
       ready = true;
       return true;
@@ -2712,10 +2826,10 @@ export default function MvValuationReportWorkspace({
         setPdfExportLabel("");
       }
     }
-  }, [projectId, refreshAttachments, t, toast]);
+  }, [loadAssetMedia, projectId, refreshAssetMediaLive, refreshAttachments, t, toast]);
 
   const downloadAsPdf = useCallback(async () => {
-    if (loading || reportMediaLoading) return;
+    if (loading) return;
     if (!await ensureAttachmentsReady("pdf")) return;
     const hostedInIframe = typeof window !== "undefined" && window.parent !== window.self;
     if (!hostedInIframe && !await confirmReportTemplateData()) return;
@@ -2843,10 +2957,10 @@ export default function MvValuationReportWorkspace({
         postReportPdfExportToParent(projectId, exportOk);
       }
     }
-  }, [confirmReportTemplateData, ensureAttachmentsReady, loading, project?.name, projectId, reportMediaLoading, t, toast]);
+  }, [confirmReportTemplateData, ensureAttachmentsReady, loading, project?.name, projectId, t, toast]);
 
   const downloadAsPptx = useCallback(async () => {
-    if (loading || reportMediaLoading) return;
+    if (loading) return;
     if (!await ensureAttachmentsReady("pptx")) return;
     if (!await confirmReportTemplateData()) return;
     setDownloadingPptx(true);
@@ -2947,10 +3061,10 @@ export default function MvValuationReportWorkspace({
       setPdfExportProgress(null);
       setPdfExportLabel("");
     }
-  }, [confirmReportTemplateData, ensureAttachmentsReady, loading, project?.name, reportMediaLoading, t, toast]);
+  }, [confirmReportTemplateData, ensureAttachmentsReady, loading, project?.name, t, toast]);
 
   const downloadAsDocx = useCallback(async () => {
-    if (loading || reportMediaLoading) return;
+    if (loading) return;
     if (!await ensureAttachmentsReady("docx")) return;
     if (!await confirmReportTemplateData()) return;
     setDownloadingDocx(true);
@@ -3010,7 +3124,7 @@ export default function MvValuationReportWorkspace({
       setPdfExportProgress(null);
       setPdfExportLabel("");
     }
-  }, [confirmReportTemplateData, ensureAttachmentsReady, loading, project?.name, reportMediaLoading, t, toast]);
+  }, [confirmReportTemplateData, ensureAttachmentsReady, loading, project?.name, t, toast]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -3192,7 +3306,13 @@ export default function MvValuationReportWorkspace({
 
   /** فقط الصور المعلّمة للتقرير في خطوة صور الأصول (جهاز أو تطبيق) */
   const selectedImages = useMemo(
-    () => (includeAssetImages ? files.filter((file) => file.includeInReport === true) : []),
+    () =>
+      includeAssetImages
+        ? files.filter(
+            (file) =>
+              file.includeInReport === true && !(file.mimeType || "").toLowerCase().startsWith("video/"),
+          )
+        : [],
     [files, includeAssetImages],
   );
   const selectedImageIdKey = selectedImages.map((file) => file._id).join("|");
@@ -3271,7 +3391,7 @@ export default function MvValuationReportWorkspace({
   const isSimpleReport = (project?.reportType ?? "simple") === "simple";
 
   const downloadAsDocxTemplate = useCallback(async () => {
-    if (loading || reportMediaLoading) return;
+    if (loading) return;
     if (companyDocumentTemplates.word.status === "missing") {
       toast({
         variant: "destructive",
@@ -3351,7 +3471,6 @@ export default function MvValuationReportWorkspace({
     project?.name,
     projectId,
     reportData,
-    reportMediaLoading,
     t,
     toast,
     wordTemplateAssetImageSources,
@@ -4203,7 +4322,17 @@ export default function MvValuationReportWorkspace({
     return checkingExportFormat;
   }, [checkingExportFormat, downloadingPdf, downloadingPptx, downloadingDocx, downloadingDocxTemplate]);
 
-  const exportActionsDisabled = loading || reportMediaLoading || exportingFormat != null;
+  // Asset images still loading do not disable export: the pre-export check waits for them visibly.
+  const exportActionsDisabled = loading || exportingFormat != null;
+
+  // Never while exporting: the pages being captured must not change under the camera.
+  // Report text, attachments and inspector files are not asset images: ignored here.
+  useMvLiveRefresh(projectId, refreshAssetMediaLive, {
+    ignoreScopes: ["project", "attachment-jobs", "valuation-excel-files", "inspectorFiles", "workflow", "locations", "data-extraction"],
+    paused: loading || reportMediaLoading || exportingFormat != null,
+    ownMediaWrites: true,
+    minIntervalMs: 2500,
+  });
 
   const handleReportExport = useCallback(
     (format: MvReportExportFormat) => {
@@ -4339,8 +4468,16 @@ export default function MvValuationReportWorkspace({
             >
               <ImageIcon className="h-4 w-4" />
               <span className="hidden text-[10.5px] font-black sm:inline">{t("report.toolbar.images")}</span>
-              <span className="rounded-md bg-white px-1.5 py-0.5 text-[9px] font-black tabular-nums text-[#0C447C] ring-1 ring-slate-200">
-                {selectedImages.length}
+              <span
+                className="inline-flex min-h-[18px] items-center rounded-md bg-white px-1.5 py-0.5 text-[9px] font-black tabular-nums text-[#0C447C] ring-1 ring-slate-200"
+                title={reportMediaLoading ? t("report.toolbar.imagesLoading") : undefined}
+              >
+                {/* No number until the server list is in: a cached or empty count would mislead. */}
+                {reportMediaLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-label={t("report.toolbar.imagesLoading")} />
+                ) : (
+                  selectedImages.length
+                )}
               </span>
             </Button> : null}
 

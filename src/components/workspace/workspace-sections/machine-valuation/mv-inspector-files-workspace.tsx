@@ -44,6 +44,7 @@ import {
   normalizeMvLocationSelection,
 } from "./mv-location-multi-select";
 import { mvErrorMessage, mvFetchJson } from "./mv-api-client";
+import { useMvLiveRefresh } from "./mv-realtime";
 import { MV_SITE_UPLOAD_CONCURRENCY, upsertInspectorFile } from "./mv-site-file-uploads";
 import { useMvI18n } from "./mv-i18n";
 import { systemArabicFont as font } from "@/lib/system-fonts";
@@ -274,6 +275,13 @@ export function MvInspectorFilesPanel({
   useEffect(() => {
     void load({ showLoading: !initialProject?._id });
   }, [initialProject?._id, load]);
+
+  // Live: inspector files uploaded, renamed or deleted by someone else (or from the
+  // inspection app) appear here. Own uploads already refresh the list themselves.
+  useMvLiveRefresh(projectId, () => load({ showLoading: false }), {
+    resources: ["mv"],
+    scopes: ["inspectorFiles", "project", "locations", "trash"],
+  });
 
   useEffect(() => {
     const valid = new Set(visibleFiles.map((f) => f.id));

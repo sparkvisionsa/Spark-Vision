@@ -284,7 +284,20 @@ export interface MvCellStyle {
 }
 
 /** حالة المشروع (تحديث يدوي): جديد → مراجعة → معتمدة */
-export type MvProjectWorkflowStatus = "new" | "review" | "approved";
+/** حالة المشروع. القيم القديمة `review`/`approved` تُطبَّع إلى `in_progress`/`completed`. */
+export type MvProjectWorkflowStatus = "new" | "in_progress" | "completed" | "on_hold" | "cancelled";
+
+/** مرحلة المشروع في دورة العمل. */
+export type MvProjectStage =
+  | "new"
+  | "inspection"
+  | "audit"
+  | "valuation"
+  | "review"
+  | "client_approval"
+  | "final_report"
+  | "qima"
+  | "client_received";
 
 export type MvProjectReportType = "simple" | "advanced";
 
@@ -542,13 +555,18 @@ export interface MvProject {
   assetImageCount?: number;
   /** عدد صور الأصول المحددة فعلياً للتقرير من قاعدة البيانات. */
   selectedAssetImageCount?: number;
+  /** بصمة صور التقرير ومرفقاته؛ تتغير مع أي إضافة أو حذف أو ترتيب أو تحديد. */
+  reportMediaStamp?: string;
   /** عدد مجلدات صور الأصول (pic assets). */
   picAssetCount?: number;
+  /** عدد الأصول المحدّدة «التقييم مكتمل» في «تقييم الأصول» (يُحسب في قائمة المشاريع). */
+  valuedAssetCount?: number;
   /** عدد صور حسابات القيمة في إجراءات التقييم (يُحسب في قائمة المشاريع). */
   valuationAccountImageCount?: number;
   /** نسبة التقدّم المحسوبة من الخادم (0–100). */
   progressPct?: number;
   workflowStatus?: MvProjectWorkflowStatus;
+  stage?: MvProjectStage;
   reportType?: MvProjectReportType;
   reportData?: MvProjectReportData;
   locations?: MvProjectLocation[];
@@ -559,6 +577,8 @@ export interface MvProject {
   inspectorFiles?: MvInspectorFile[];
   /** يُحمَّل من الخادم — حالة دائمة لإجراءات التقييم (مسار النظام). */
   valuationAccountingWorkspace?: MvValuationAccountingStore;
+  /** إعدادات صفحة «تقييم الأصول» على مستوى المشروع (الحالات، فئات الأصول وأعمدتها، أعمدة التكلفة). */
+  assetValuationSettings?: Record<string, unknown> | null;
   /** مستندات العميل (PDF/صور) لخطوة «ملفات العميل» ومرفق 3. */
   clientDocumentsWorkspace?: MvClientDocumentsStore;
   /** شهادة التسجيل في نظام الهيئة «قيمة» (PDF/صور) لملحق 4. */
@@ -680,6 +700,8 @@ export interface PicAsset {
   /** عدد صور هذا الأصل المحددة للتقرير، متاح في الملخص قبل تحميل المصفوفة كاملة. */
   reportImageCount?: number;
   voiceNoteCount?: number;
+  /** حالة صفحة «تقييم الأصول» لهذا الأصل (المقارنات، أسلوب التكلفة، المواصفات الإضافية). */
+  valuation?: Record<string, unknown> | null;
 }
 
 export interface MvSubProject {
@@ -782,6 +804,7 @@ export type MvView =
   | "project-files"
   | "inspector-files"
   | "valuation-workflow"
+  | "asset-valuation-workflow"
   | "report-workflow"
   | "report-data-workflow"
   | "client-files-workflow";

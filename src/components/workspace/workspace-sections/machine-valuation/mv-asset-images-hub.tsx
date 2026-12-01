@@ -3,6 +3,8 @@ import { useAuthTracking } from "@/components/auth-tracking-provider";
 import { useProductPermissions } from "@/hooks/use-product-permissions";
 import { enqueueUpload, uploadOwner, type UploadFolder } from "@/lib/mv-background-uploads";
 import { useResourceRefresh } from "@/components/support/realtime-provider";
+import { runMvMediaWrite } from "@/lib/mv-media-writes";
+import { forgetDeletedAssetMedia, withPicAssetImages } from "./mv-asset-media-cache";
 import { assetBulkSelectionKey, toggleAssetBulkSelection, bulkFolderTargets, toggleBulkFolders, bulkFolderRoots } from "@/lib/mv-asset-bulk-selection";
 import { watchAssetMediaRevision } from "@/lib/mv-asset-media-refresh";
 
@@ -93,7 +95,7 @@ import {
   type MvReportSelectAssetSection,
   type MvReportSelectUpdate,
 } from "./mv-report-images-select-modal";
-import { MvProjectReportHeader, MvSimpleReportStepNavigation } from "./mv-simple-report-navigation";
+import { MvProjectReportHeader } from "./mv-simple-report-navigation";
 import type { MvDriveFile, MvProject, MvProjectReportData, MvSubProject, PicAsset, PicAssetImage } from "./types"
 import {
   MV_WORKFLOW_SESSION,
@@ -822,6 +824,8 @@ async function deleteRemoteProjectFile(projectId: string, fileId: string): Promi
     const response = await fetch(`/api/mv/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`, {
       method: "DELETE",
       credentials: "include",
+      // The deletion continues even if the page is closed or reloaded right after it.
+      keepalive: true,
     });
     if (response.ok) return "ok";
     if (isHttpGoneStatus(response.status)) return "gone";
@@ -839,6 +843,7 @@ async function deleteRemoteSubproject(projectId: string, subId: string): Promise
       {
         method: "DELETE",
         credentials: "include",
+        keepalive: true,
       },
     );
     if (response.ok) return "ok";
@@ -870,6 +875,14 @@ function picAssetImageStoredFileId(image: PicAssetImage): string {
     return image.fileId.trim();
   }
   return "";
+}
+
+/** Identities of deleted view files, for the caches of other screens. */
+function deletedMediaOf(files: readonly AssetImageViewFile[]) {
+  return {
+    fileIds: files.map((file) => effectiveDriveFileId(file)).filter((id): id is string => Boolean(id)),
+    urls: files.map((file) => file.sourceUrl ?? "").filter(Boolean),
+  };
 }
 
 function stripPicAssetImagesByFileIds(images: readonly PicAssetImage[], fileIds: ReadonlySet<string>): PicAssetImage[] {
@@ -3328,61 +3341,109 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
     [toggleBulkImages],
   );
 
-  const deletePicAssetImage = useCallback(
-    async (viewFile: AssetImageViewFile, options?: { skipConfirm?: boolean }) => {
-      const subProjectId = viewFile.picAssetSubProjectId?.trim() || "";
-      const idx = typeof viewFile.picAssetImageIndex === "number" ? viewFile.picAssetImageIndex : -1;
-      if (!subProjectId || idx < 0) return;
+  /** Writes to one asset run one after the other, so two deletions never restore each other's image. */
+  const picAssetWriteQueueRef = useRef(new Map<string, Promise<unknown>>());
 
-      const entry = previewPhotoFolders.find((row) => row.sub._id === subProjectId);
-      const asset = entry?.picAsset;
-      if (!asset) return;
+  /**
+   * Deletes images kept inside assets (app photos and their linked files). One update
+   * per asset, built on its current server list and on stable identities: the images
+   * disappear from the screen at once, and from the server as a single change.
+   */
+  const removePicAssetImages = useCallback(
+    (viewFiles: readonly AssetImageViewFile[]) => {
+      const bySub = new Map<string, Map<string, AssetImageViewFile>>();
+      for (const file of viewFiles) {
+        const subProjectId = file.picAssetSubProjectId?.trim();
+        if (!subProjectId) continue;
+        const group = bySub.get(subProjectId) ?? new Map<string, AssetImageViewFile>();
+        group.set(assetBulkSelectionKey(file), file);
+        bySub.set(subProjectId, group);
+      }
+      if (bySub.size === 0) return Promise.resolve();
 
-      const current = (asset.images ?? []).slice();
-      const target = current[idx];
-      if (!target) return;
-      if (!options?.skipConfirm && !window.confirm(t("assetImages.delete.imageConfirm"))) return;
-
-      const fileId = picAssetImageStoredFileId(target) || effectiveDriveFileId(viewFile) || "";
-      const nextImages = current.filter((_, i) => i !== idx);
+      const keyOf = (image: PicAssetImage, subProjectId: string) =>
+        assetBulkSelectionKey({
+          _id: "",
+          displayOnlyPicAssetImage: true,
+          picAssetSubProjectId: subProjectId,
+          downloadFileId: picAssetImageStoredFileId(image) || undefined,
+          sourceUrl: isExternalPicAssetImage(image) ? image.url : undefined,
+        });
+      const without = (images: readonly PicAssetImage[], subProjectId: string) => {
+        const keys = bySub.get(subProjectId)!;
+        return images.filter((image) => !keys.has(keyOf(image, subProjectId)));
+      };
 
       // تحديث متفائل فوري حتى لا تبقى الصورة ظاهرة وتُحذف مرة ثانية → 404 → رسالة مزامنة
+      const removedIds = new Set(
+        viewFiles.map((file) => effectiveDriveFileId(file)).filter((id): id is string => Boolean(id)),
+      );
+      const removedKeys = new Set(viewFiles.map(assetBulkSelectionKey));
       setPreviewPhotoFoldersFast((prev) =>
-        prev.map((r) =>
-          r.sub._id === subProjectId && r.picAsset
-            ? { ...r, picAsset: { ...r.picAsset, images: nextImages, updatedAt: new Date().toISOString() } }
-            : r,
+        prev.map((row) =>
+          row.picAsset && bySub.has(row.sub._id)
+            ? { ...row, picAsset: withPicAssetImages(row.picAsset, without(row.picAsset.images ?? [], row.sub._id)) }
+            : row,
         ),
       );
-      if (fileId) {
-        setFiles((prev) => prev.filter((f) => f._id !== fileId));
-      }
-      setLightboxFile((cur) => {
-        if (!cur) return cur;
-        if (cur._id === viewFile._id) return null;
-        if (fileId && (cur._id === fileId || effectiveDriveFileId(cur as AssetImageViewFile) === fileId)) return null;
-        return cur;
-      });
+      if (removedIds.size > 0) setFiles((prev) => prev.filter((file) => !removedIds.has(file._id)));
+      setLightboxFile((current) =>
+        current && removedKeys.has(assetBulkSelectionKey(current as AssetImageViewFile)) ? null : current,
+      );
+      forgetDeletedAssetMedia(projectId, deletedMediaOf(viewFiles));
 
-      try {
-        const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
-          images: mvPicAssetImagesToPatchPayload(nextImages as PicAssetImage[]),
-        });
-        setPreviewPhotoFoldersFast((prev) =>
-          prev.map((r) => (r.sub._id === subProjectId ? { ...r, picAsset: updated } : r)),
-        );
-        if (fileId) {
-          void deleteRemoteProjectFile(projectId, fileId);
+      return runMvMediaWrite(projectId, async () => {
+        let failure: unknown = null;
+        for (const [subProjectId, group] of bySub) {
+          const previous = picAssetWriteQueueRef.current.get(subProjectId) ?? Promise.resolve();
+          const write = previous.catch(() => undefined).then(async () => {
+            const row = await fetchPicAssetDetail(projectId, subProjectId, { fresh: true });
+            if (!row?.picAsset) throw new Error(t("assetImages.delete.imageFailed"));
+            const current = row.picAsset.images ?? [];
+            const remaining = without(current, subProjectId);
+            const updated = remaining.length === current.length
+              ? row.picAsset
+              : await patchMvSubprojectPicAsset(projectId, subProjectId, {
+                  images: mvPicAssetImagesToPatchPayload(remaining),
+                });
+            setPreviewPhotoFoldersFast((prev) =>
+              prev.map((entry) => (entry.sub._id === subProjectId ? { ...entry, picAsset: updated } : entry)),
+            );
+            const linkedIds = [...group.values()]
+              .map((file) => effectiveDriveFileId(file))
+              .filter((id): id is string => Boolean(id));
+            await mapPool(linkedIds, 4, (id) => deleteRemoteProjectFile(projectId, id));
+          });
+          picAssetWriteQueueRef.current.set(subProjectId, write);
+          try {
+            await write;
+          } catch (error) {
+            failure = error;
+          } finally {
+            if (picAssetWriteQueueRef.current.get(subProjectId) === write) {
+              picAssetWriteQueueRef.current.delete(subProjectId);
+            }
+          }
         }
-      } catch (e) {
-        toast({
-          variant: "destructive",
-          description: e instanceof Error ? e.message : t("assetImages.delete.imageFailed"),
-        });
-        void loadPreviewPhotoFolders("revalidate");
-      }
+        if (failure) {
+          toast({
+            variant: "destructive",
+            description: failure instanceof Error ? failure.message : t("assetImages.delete.imageFailed"),
+          });
+          await Promise.allSettled([loadImages("revalidate"), loadPreviewPhotoFolders("revalidate")]);
+        }
+      });
     },
-    [loadPreviewPhotoFolders, previewPhotoFolders, projectId, setPreviewPhotoFoldersFast, toast],
+    [loadImages, loadPreviewPhotoFolders, projectId, setPreviewPhotoFoldersFast, t, toast],
+  );
+
+  const deletePicAssetImage = useCallback(
+    async (viewFile: AssetImageViewFile) => {
+      if (!viewFile.picAssetSubProjectId?.trim()) return;
+      if (!window.confirm(t("assetImages.delete.imageConfirm"))) return;
+      await removePicAssetImages([viewFile]);
+    },
+    [removePicAssetImages, t],
   );
 
   const toggleFolderSelection = useCallback(
@@ -3781,19 +3842,19 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
         }
 
         if (remoteIds.length > 0) {
-          const results = await mapPool(remoteIds, 4, (id) => deleteRemoteProjectFile(projectId, id));
+          const results = await runMvMediaWrite(projectId, () =>
+            mapPool(remoteIds, 4, (id) => deleteRemoteProjectFile(projectId, id)),
+          );
           if (results.some((r) => r === "error")) throw new Error("delete_failed");
           const removed = new Set(remoteIds);
+          forgetDeletedAssetMedia(projectId, { fileIds: removed });
           setFiles((prev) => prev.filter((f) => !removed.has(f._id)));
           setPreviewPhotoFoldersFast((current) =>
             current.map((row) => {
               if (!row.picAsset?.images?.length) return row;
               const nextImages = stripPicAssetImagesByFileIds(row.picAsset.images, removed);
               if (nextImages.length === row.picAsset.images.length) return row;
-              return {
-                ...row,
-                picAsset: { ...row.picAsset, images: nextImages, updatedAt: new Date().toISOString() },
-              };
+              return { ...row, picAsset: withPicAssetImages(row.picAsset, nextImages) };
             }),
           );
           setLightboxFile(null);
@@ -3830,10 +3891,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
             if (!row.picAsset?.images?.length) return row;
             const nextImages = stripPicAssetImagesByFileIds(row.picAsset.images, removedRemote);
             if (nextImages.length === row.picAsset.images.length) return row;
-            return {
-              ...row,
-              picAsset: { ...row.picAsset, images: nextImages, updatedAt: new Date().toISOString() },
-            };
+            return { ...row, picAsset: withPicAssetImages(row.picAsset, nextImages) };
           }),
         );
       }
@@ -3847,9 +3905,12 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       toast({ description: successMessage });
 
       if (remoteIds.length === 0) return;
+      forgetDeletedAssetMedia(projectId, { fileIds: removedRemote });
 
       void (async () => {
-        const results = await mapPool(remoteIds, 4, (id) => deleteRemoteProjectFile(projectId, id));
+        const results = await runMvMediaWrite(projectId, () =>
+          mapPool(remoteIds, 4, (id) => deleteRemoteProjectFile(projectId, id)),
+        );
         const hardFailures = results.filter((r) => r === "error").length;
         if (hardFailures > 0) {
           toast({ variant: "destructive", description: t("errors.generic.partialDeleteResync") });
@@ -3905,15 +3966,9 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
         return;
       }
 
-      // احذف من الأعلى للأدنى حتى لا تنزاح فهارس الصور داخل نفس الأصل
-      const sortedUrlOnly = urlOnlyDisplay
-        .slice()
-        .sort((a, b) => (b.picAssetImageIndex ?? 0) - (a.picAssetImageIndex ?? 0));
-      for (const file of sortedUrlOnly) {
-        void deletePicAssetImage(file, { skipConfirm: true });
-      }
+      if (urlOnlyDisplay.length > 0) void removePicAssetImages(urlOnlyDisplay);
     },
-    [deleteFileIdsFast, deletePicAssetImage, toast],
+    [deleteFileIdsFast, numberFormatter, removePicAssetImages, t, toast],
   );
 
   const deletePreviewFolder = useCallback(
@@ -3944,9 +3999,10 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
         if (!window.confirm(warning)) return;
         try {
           setDeleting(true);
-          const results = await mapPool(deletableChildren, 3, (child) =>
-            deleteRemoteSubproject(projectId, child.path),
+          const results = await runMvMediaWrite(projectId, () =>
+            mapPool(deletableChildren, 3, (child) => deleteRemoteSubproject(projectId, child.path)),
           );
+          forgetDeletedAssetMedia(projectId, deletedMediaOf(collectFolderImages(folder)));
           if (results.some((r) => r === "error")) throw new Error("delete_failed");
           if (selectedPreviewFolderId && folderContainsPath(folder, selectedPreviewFolderId)) {
             setSelectedPreviewFolderId("__pv_root__");
@@ -3983,6 +4039,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
         setDeleting(true);
         const result = await deleteRemoteSubproject(projectId, folder.path);
         if (result === "error") throw new Error("delete_failed");
+        forgetDeletedAssetMedia(projectId, deletedMediaOf(collectFolderImages(folder)));
 
         if (selectedPreviewFolderId && folderContainsPath(folder, selectedPreviewFolderId)) {
           setSelectedPreviewFolderId(nextSelection);
@@ -4065,8 +4122,11 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       }
       toast({ description: label === t("assetImages.kind.asset") ? t("assetImages.toast.assetDeleted") : t("assetImages.toast.folderDeleted") });
 
+      forgetDeletedAssetMedia(projectId, deletedMediaOf(collectFolderImages(folder)));
       void (async () => {
-        const results = await mapPool(roots, 3, (root) => deleteRemoteSubproject(projectId, root.path));
+        const results = await runMvMediaWrite(projectId, () =>
+          mapPool(roots, 3, (root) => deleteRemoteSubproject(projectId, root.path)),
+        );
         const hardFailures = results.filter((r) => r === "error").length;
         if (hardFailures > 0) {
           toast({ variant: "destructive", description: t("errors.generic.partialDeleteResync") });
@@ -4115,47 +4175,54 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
     }
     setDeleting(true);
     try {
-      const folderResults = await mapPool(bulkSelectedFolders, 3, async (folder) => {
-        const result = await deleteRemoteSubproject(projectId, folder.path);
-        if (result !== "error") {
-          completedFolders.push(folder);
-          collectFolderImages(folder).forEach((file) => completed.add(assetBulkSelectionKey(file)));
+      await runMvMediaWrite(projectId, async () => {
+        const folderResults = await mapPool(bulkSelectedFolders, 3, async (folder) => {
+          const result = await deleteRemoteSubproject(projectId, folder.path);
+          if (result !== "error") {
+            completedFolders.push(folder);
+            collectFolderImages(folder).forEach((file) => completed.add(assetBulkSelectionKey(file)));
+          }
+          return result;
+        });
+        const results = await mapPool([...fileIds], 4, async (id) => {
+          const result = isLocalPreviewDriveId(id) ? "ok" : await deleteRemoteProjectFile(projectId, id);
+          if (result !== "error") completed.add(`file:${id}`);
+          return result;
+        });
+        // One update per asset, based on fresh media and stable identities. Sending
+        // independent full-array patches for each image can restore earlier deletions.
+        for (const [subProjectId, keys] of externalByAsset) {
+          const row = await fetchPicAssetDetail(projectId, subProjectId, { fresh: true });
+          if (!row?.picAsset) throw new Error("asset_media_unavailable");
+          const current = row.picAsset.images ?? [];
+          const remaining = current.filter((image) => !keys.has(assetBulkSelectionKey({
+            _id: "",
+            displayOnlyPicAssetImage: true,
+            picAssetSubProjectId: subProjectId,
+            sourceUrl: isExternalPicAssetImage(image) ? image.url : undefined,
+          })));
+          if (remaining.length !== current.length) {
+            const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
+              images: mvPicAssetImagesToPatchPayload(remaining),
+            });
+            setPreviewPhotoFoldersFast((rows) => rows.map((entry) =>
+              entry.sub._id === subProjectId ? { ...entry, picAsset: updated } : entry,
+            ));
+          }
+          keys.forEach((key) => completed.add(key));
         }
-        return result;
+        if (results.includes("error") || folderResults.includes("error")) throw new Error("delete_failed");
       });
-      const results = await mapPool([...fileIds], 4, async (id) => {
-        const result = isLocalPreviewDriveId(id) ? "ok" : await deleteRemoteProjectFile(projectId, id);
-        if (result !== "error") completed.add(`file:${id}`);
-        return result;
-      });
-      // One update per asset, based on fresh media and stable identities. Sending
-      // independent full-array patches for each image can restore earlier deletions.
-      for (const [subProjectId, keys] of externalByAsset) {
-        const row = await fetchPicAssetDetail(projectId, subProjectId);
-        if (!row?.picAsset) throw new Error("asset_media_unavailable");
-        const current = row.picAsset.images ?? [];
-        const remaining = current.filter((image) => !keys.has(assetBulkSelectionKey({
-          _id: "",
-          displayOnlyPicAssetImage: true,
-          picAssetSubProjectId: subProjectId,
-          sourceUrl: isExternalPicAssetImage(image) ? image.url : undefined,
-        })));
-        if (remaining.length !== current.length) {
-          const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
-            images: mvPicAssetImagesToPatchPayload(remaining),
-          });
-          setPreviewPhotoFoldersFast((rows) => rows.map((entry) =>
-            entry.sub._id === subProjectId ? { ...entry, picAsset: updated } : entry,
-          ));
-        }
-        keys.forEach((key) => completed.add(key));
-      }
-      if (results.includes("error") || folderResults.includes("error")) throw new Error("delete_failed");
       toast({ description: t("assetImages.actions.selectedItemsDeleted") });
     } catch {
       toast({ variant: "destructive", description: t("assetImages.delete.selectedItemsFailed") });
     } finally {
       const removedIds = new Set([...fileIds].filter((id) => completed.has(`file:${id}`)));
+      const removedFiles = [
+        ...standaloneImages.filter((file) => completed.has(assetBulkSelectionKey(file))),
+        ...completedFolders.flatMap(collectFolderImages),
+      ];
+      forgetDeletedAssetMedia(projectId, deletedMediaOf(removedFiles));
       revokeOptimisticUrls([...removedIds].filter(isLocalPreviewDriveId));
       setFiles((rows) => rows.filter((file) => !removedIds.has(file._id)));
       setBulkSelectedKeys((keys) => new Set([...keys].filter((key) => !completed.has(key))));
@@ -6136,7 +6203,6 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
           </div>
         </div>
       ) : null}
-      <MvSimpleReportStepNavigation projectId={projectId} activeStep="asset-images" />
 
       <AlertDialog
         open={emptyReportSelectionWarningOpen}

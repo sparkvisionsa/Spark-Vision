@@ -36,7 +36,6 @@ import { numberToArabicRiyalWords } from "./mv-arabic-number-words";
 import {
   countProjectAssetImages,
   MvProjectReportHeader,
-  MvSimpleReportStepNavigation,
   mvSimpleReportStepHref,
   readVisitedSimpleReportSteps,
   type MvSimpleReportStepId,
@@ -87,6 +86,7 @@ import {
 } from "./mv-report-data-model-apply";
 import { projectSerialLabel } from "@/lib/mv-serial-numbering";
 import { MvErrorState, MvPageLoading } from "./mv-ui";
+import { useMvLiveRefresh } from "./mv-realtime";
 import { systemArabicFont as reportFont } from "@/lib/system-fonts";
 
 const DEFAULT_ASSET_SINGULAR_PLURAL = "أصل/أصول";
@@ -229,6 +229,17 @@ function reportDataLooksFilled(data: MvProjectReportData): boolean {
       (Array.isArray(data.valuationTeam) && data.valuationTeam.length > 0) ||
       (Array.isArray(data.customFields) && data.customFields.length > 0) ||
       (Array.isArray(data.customSections) && data.customSections.length > 0),
+  );
+}
+
+/** JSON with object keys sorted: two copies of the same data compare equal whatever their key order. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, entry) =>
+    entry && typeof entry === "object" && !Array.isArray(entry)
+      ? Object.fromEntries(
+          Object.entries(entry as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : entry,
   );
 }
 
@@ -414,6 +425,54 @@ export default function MvReportDataWorkspace({ projectId }: MvReportDataWorkspa
     void load(controller.signal);
     return () => controller.abort();
   }, [load, projectId]);
+
+  /**
+   * Live updates. The form is saved by hand, so a change made elsewhere is applied
+   * only when nothing here is unsaved. Otherwise what the user typed is kept and a
+   * notice offers the latest version: their input is never replaced behind their back.
+   */
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const [remoteChangePending, setRemoteChangePending] = useState(false);
+  const applyRemoteProject = useCallback(
+    async (options: { discardLocalEdits?: boolean } = {}) => {
+      const { payload, fromCache } = await loadProjectSummarySafe(projectId, {
+        mode: "report",
+        timeoutMs: 30_000,
+        forceRefresh: true,
+      });
+      const fresh = payload?.project;
+      if (!fresh || fromCache || fresh._id !== projectId) return;
+      const current = projectRef.current;
+      const formChangedElsewhere =
+        !current ||
+        (fresh.name ?? "") !== (current.name ?? "") ||
+        stableJson(fresh.reportData ?? null) !== stableJson(current.reportData ?? null);
+      const hasUnsavedEdits =
+        isDirtyRef.current || reportDataDirtyRef.current || projectNameDirtyRef.current;
+      if (formChangedElsewhere && hasUnsavedEdits && !options.discardLocalEdits) {
+        setRemoteChangePending(true);
+        return;
+      }
+      setProject(fresh);
+      setSubProjects(payload.subProjects ?? []);
+      // Counts and attachments only: the fields on screen are already the saved ones.
+      if (!formChangedElsewhere) return;
+      setEditableProjectName(fresh.name ?? "");
+      setReportData(normalizeReportData(fresh.reportData, fresh));
+      markClean();
+      setShowUnsavedCoach(false);
+      setRemoteChangePending(false);
+    },
+    [markClean, projectId],
+  );
+  useEffect(() => {
+    setRemoteChangePending(false);
+  }, [projectId]);
+  useMvLiveRefresh(projectId, () => applyRemoteProject(), {
+    resources: ["mv"],
+    paused: saving || loading,
+  });
 
   const markVisited = useCallback(
     (stepId: MvSimpleReportStepId) => {
@@ -953,6 +1012,41 @@ export default function MvReportDataWorkspace({ projectId }: MvReportDataWorkspa
 
       <MvWorkflowPageScrollBody>
         <main className="mx-auto min-w-0 max-w-7xl overflow-x-hidden px-3 py-2 sm:px-5">
+          {remoteChangePending ? (
+            <div
+              className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 shadow-sm"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-[12px] font-black text-amber-950">{t("realtime.remoteChangeTitle")}</p>
+                <p className="mt-0.5 text-[11px] font-semibold leading-5 text-amber-900">
+                  {t("realtime.remoteChangeBody")}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-lg border-amber-300 bg-white text-[11px] font-black text-amber-950 hover:bg-amber-100"
+                  disabled={saving}
+                  onClick={() => void applyRemoteProject({ discardLocalEdits: true })}
+                >
+                  {t("realtime.remoteChangeReload")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 rounded-lg text-[11px] font-black text-amber-900 hover:bg-amber-100"
+                  onClick={() => setRemoteChangePending(false)}
+                >
+                  {t("realtime.remoteChangeDismiss")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {!reportDataModelsLoaded || modelChoiceOpen ? (
             <div className="flex min-h-[360px] items-center justify-center rounded-2xl border border-slate-200/80 bg-white/90 px-5 text-center shadow-sm">
               <div className="max-w-sm">
@@ -1063,7 +1157,6 @@ export default function MvReportDataWorkspace({ projectId }: MvReportDataWorkspa
           )}
         </main>
       </MvWorkflowPageScrollBody>
-      <MvSimpleReportStepNavigation projectId={projectId} activeStep="report-data" />
 
       <MvCloneReportDataDialog
         open={cloneDialogOpen}

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useSupport } from "@/components/support/support-provider";
 import { developerRequestsHref, supportHref } from "@/components/support/support-types";
 import SupportNotifications from "@/components/support/support-notifications";
+import { MachineSidebarAutoCollapse } from "@/components/machine-sidebar-auto-collapse";
 
 /** مسار إعداد التقرير: تمرير داخلي فقط دون تحريك شريط الأدوات و«أقسام التقرير». */
 function isMvReportWorkspacePath(pathname: string) {
@@ -48,6 +49,7 @@ import {
   Headset,
   History,
   ListOrdered,
+  SlidersHorizontal,
   LogIn,
   Settings,
   Trash2,
@@ -301,6 +303,7 @@ const SETTINGS_SECTION_ICONS = {
   general: Building2,
   report: ClipboardList,
   "serial-numbering": ListOrdered,
+  valuation: SlidersHorizontal,
 } as const;
 
 function MachineSidebarNav() {
@@ -329,11 +332,14 @@ function MachineSidebarNav() {
     if (isSettingsPanel) setSettingsOpen(true);
   }, [isSettingsPanel]);
 
+  // «إعدادات التقييم» خاصة بكل مستخدم فتظهر للجميع؛ بقية الأقسام لمدير الشركة.
   const settingsItemsBase = isCompanyAdmin
     ? MV_SETTINGS_SECTIONS
-    : MV_SETTINGS_SECTIONS.filter((item) => item.key === "general");
+    : MV_SETTINGS_SECTIONS.filter((item) => item.key === "general" || item.key === "valuation");
   const settingsItems = settingsItemsBase.filter((item) =>
-    item.key === "report"
+    item.key === "valuation"
+      ? true
+      : item.key === "report"
       ? can("settings_reports.access")
       : item.key === "serial-numbering"
         ? can("settings_serial.access")
@@ -645,6 +651,7 @@ function MachineValuationShellInner({ children }: { children: ReactNode }) {
         </Sidebar>
 
         <MachineSidebarToggleArrow />
+        <MachineSidebarAutoCollapse />
 
         <MachineWorkspace>{children}</MachineWorkspace>
       </SidebarProvider>

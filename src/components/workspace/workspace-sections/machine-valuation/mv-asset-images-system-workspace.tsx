@@ -12,6 +12,7 @@ import { MvProjectReportHeader } from "./mv-simple-report-navigation";
 import { MvWorkflowPageFrame, MvWorkflowPageScrollBody } from "./mv-workflow-page-frame";
 import type { MvSubProject, PicAsset, PicAssetImage } from "./types";
 import { mvErrorMessage, mvFetchJson } from "./mv-api-client";
+import { useMvLiveRefresh } from "./mv-realtime";
 import {
   buildPhotosRootAssetEntries,
   entryHasFullPicAssetMedia,
@@ -74,8 +75,11 @@ export default function MvAssetImagesSystemWorkspace({ projectId, projectName }:
   const hydrateCancelRef = useRef<(() => void) | null>(null);
   const loadIdRef = useRef(0);
 
-  const load = useCallback(async (opts?: { silent?: boolean }) => {
-    const showFullPageLoad = !opts?.silent;
+  const load = useCallback(async (opts?: { silent?: boolean; background?: boolean }) => {
+    // `background` is a live refresh nobody asked for: silent, and it neither moves
+    // the list nor reports a failure (the next change simply tries again).
+    const silent = opts?.silent === true || opts?.background === true;
+    const showFullPageLoad = !silent;
     const myLoadId = ++loadIdRef.current;
     hydrateCancelRef.current?.();
     hydrateCancelRef.current = null;
@@ -87,8 +91,8 @@ export default function MvAssetImagesSystemWorkspace({ projectId, projectName }:
         {},
         {
           cacheKey: `project-summary:${projectId}`,
-          cacheTtlMs: opts?.silent ? 0 : 12_000,
-          forceRefresh: opts?.silent === true,
+          cacheTtlMs: silent ? 0 : 12_000,
+          forceRefresh: silent,
           retries: 1,
           timeoutMs: 15_000,
           loadingLabel: t("assetImages.system.preparingFolders"),
@@ -98,7 +102,7 @@ export default function MvAssetImagesSystemWorkspace({ projectId, projectName }:
       const subProjects = data.subProjects ?? [];
       const entries = buildPhotosRootAssetEntries(subProjects).entries;
       setBlocks(entries);
-      setVisibleLimit(40);
+      if (!opts?.background) setVisibleLimit(40);
       setLoadError(null);
       setLoading(false);
 
@@ -134,7 +138,7 @@ export default function MvAssetImagesSystemWorkspace({ projectId, projectName }:
       if (showFullPageLoad) {
         setBlocks([]);
         setLoadError(mvErrorMessage(error, t("assetImages.system.loadFailed")));
-      } else {
+      } else if (!opts?.background) {
         toast({ variant: "destructive", description: mvErrorMessage(error, t("assetImages.system.refreshFailed")) });
       }
     } finally {
@@ -150,6 +154,13 @@ export default function MvAssetImagesSystemWorkspace({ projectId, projectName }:
       hydrateCancelRef.current = null;
     };
   }, [load]);
+
+  // Live: photos added or removed elsewhere (inspection app included) appear here.
+  useMvLiveRefresh(projectId, () => load({ background: true }), {
+    ignoreScopes: ["project", "attachment-jobs", "valuation-excel-files", "inspectorFiles", "workflow", "locations"],
+    paused: loading || working,
+    minIntervalMs: 4000,
+  });
 
   const allSelectionKeys = useMemo(() => {
     const keys: string[] = [];

@@ -3,18 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "@/components/prefetch-link";
-import { ArrowLeft, ArrowRight, ChevronDown, Folder, FolderKanban, LayoutGrid } from "lucide-react";
+import { ChevronDown, Folder, FolderKanban, LayoutGrid } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Button } from "@/components/ui/button";
 import { MvTopBar, type MvBreadcrumbSegment } from "./mv-ui";
 import { MV_PROJECTS_TABLE_PATH } from "./mv-home-routes";
-import { useMvInPageNavigation } from "./mv-inpage-navigation";
 import { isRootSubProjectParent, sortSubProjectsForDisplay } from "./mv-subproject-helpers";
 import type { MvProject, MvProjectReportData, MvSubProject } from "./types";
 import { MV_WORKFLOW_SESSION, readMvWorkflowSessionJson, writeMvWorkflowSessionJson } from "./mv-workflow-session-cache";
 import {
   computeCompletedSimpleReportSteps,
+  countAssetValuationProgress,
   hasMeaningfulSimpleReportData,
 } from "./mv-simple-project-progress";
 import { getSimpleReportSteps, useMvI18n } from "./mv-i18n";
@@ -24,6 +23,8 @@ export { hasMeaningfulSimpleReportData };
 export type MvSimpleReportStepId =
   | "report-data"
   | "asset-images"
+  | "asset-valuation"
+  /** خطوة «القيمة» القديمة — صارت «حسابات القيمة» داخل المرفقات. */
   | "valuation-accounting"
   | "report-files"
   | "final-report";
@@ -31,7 +32,7 @@ export type MvSimpleReportStepId =
 const SIMPLE_REPORT_STEP_IDS = new Set<MvSimpleReportStepId>([
   "report-data",
   "asset-images",
-  "valuation-accounting",
+  "asset-valuation",
   "report-files",
   "final-report",
 ]);
@@ -43,7 +44,7 @@ function visitedStorageKey(projectId: string) {
 
 function normalizeVisitedStepId(value: string): MvSimpleReportStepId | null {
   if (value === "report-preview") return "final-report";
-  if (value === "valuation-actions") return "valuation-accounting";
+  if (value === "valuation-actions" || value === "valuation-accounting") return "report-files";
   if (value === "client-files" || value === "certificate") return "report-files";
   if (SIMPLE_REPORT_STEP_IDS.has(value as MvSimpleReportStepId)) {
     return value as MvSimpleReportStepId;
@@ -93,7 +94,8 @@ export function countProjectAssetImages(subProjects: MvSubProject[]): number {
 /** روابط موحّدة لخطوات التقرير داخل `workflow/...` لتفادي اختلاف التصميم بين المسارات. */
 export function mvSimpleReportStepHref(projectId: string, stepId: MvSimpleReportStepId): string {
   if (stepId === "asset-images") return `/machine-valuation/${projectId}/workflow/asset-images`;
-  if (stepId === "valuation-accounting") return `/machine-valuation/${projectId}/workflow/valuation`;
+  if (stepId === "asset-valuation") return `/machine-valuation/${projectId}/workflow/asset-valuation`;
+  if (stepId === "valuation-accounting") return `/machine-valuation/${projectId}/workflow/files#valuation`;
   if (stepId === "report-files") return `/machine-valuation/${projectId}/workflow/files`;
   if (stepId === "final-report") return `/machine-valuation/${projectId}/workflow/final-report`;
   if (stepId === "report-data") return `/machine-valuation/${projectId}/workflow/report-data`;
@@ -104,70 +106,6 @@ export function mvSimpleReportStepHref(projectId: string, stepId: MvSimpleReport
  * تنقّل موحّد ثابت أسفل صفحات مراحل التقرير المبسّط. البداية والنهاية تعودان
  * إلى قائمة المشاريع، لتبقى دورة العمل واضحة دون أزرار متكررة داخل المحتوى.
  */
-export function MvSimpleReportStepNavigation({
-  projectId,
-  activeStep,
-  className,
-}: {
-  projectId: string;
-  activeStep: MvSimpleReportStepId;
-  className?: string;
-}) {
-  const { t, dir, isArabic } = useMvI18n();
-  const { navigate } = useMvInPageNavigation();
-  const steps = useMemo(() => getSimpleReportSteps(t), [t]);
-  const activeIndex = Math.max(0, steps.findIndex((step) => step.id === activeStep));
-  const previousStep = activeIndex > 0 ? steps[activeIndex - 1] : null;
-  const nextStep = activeIndex < steps.length - 1 ? steps[activeIndex + 1] : null;
-  const BackIcon = isArabic ? ArrowRight : ArrowLeft;
-  const NextIcon = isArabic ? ArrowLeft : ArrowRight;
-  const previousHref = previousStep
-    ? mvSimpleReportStepHref(projectId, previousStep.id)
-    : MV_PROJECTS_TABLE_PATH;
-  const nextHref = nextStep
-    ? mvSimpleReportStepHref(projectId, nextStep.id)
-    : MV_PROJECTS_TABLE_PATH;
-  const previousLabel = previousStep
-    ? t("navigation.simpleReportPager.previous", { step: previousStep.title })
-    : t("navigation.simpleReportPager.backToProjects");
-  const nextLabel = nextStep
-    ? t("navigation.simpleReportPager.next", { step: nextStep.title })
-    : t("navigation.simpleReportPager.backToProjects");
-
-  return (
-    <nav
-      className={cn(
-        "flex shrink-0 items-center justify-between gap-1.5 border-t border-slate-200 bg-white/95 px-2 py-1 shadow-[0_-2px_8px_rgba(15,23,42,0.035)] backdrop-blur sm:px-3",
-        className,
-      )}
-      dir={dir}
-      aria-label={t("navigation.simpleReportPager.label")}
-    >
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-7 max-w-[calc(50%-0.25rem)] gap-1 rounded-md border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
-        onClick={() => navigate(previousHref)}
-        title={previousLabel}
-      >
-        <BackIcon className="h-3 w-3 shrink-0" aria-hidden />
-        <span className="truncate">{previousLabel}</span>
-      </Button>
-      <Button
-        type="button"
-        size="sm"
-        className="h-7 max-w-[calc(50%-0.25rem)] gap-1 rounded-md bg-[#0C447C] px-2 text-[10px] font-bold text-white hover:bg-[#0a3a66]"
-        onClick={() => navigate(nextHref)}
-        title={nextLabel}
-      >
-        <span className="truncate">{nextLabel}</span>
-        <NextIcon className="h-3 w-3 shrink-0" aria-hidden />
-      </Button>
-    </nav>
-  );
-}
-
 export function MvProjectFoldersMenu({
   projectId,
   folders,
@@ -573,7 +511,12 @@ export function MvProjectReportHeader({
       loadedProject?.sceCertificateImageCount ??
       0;
 
+    const assetValuation = countAssetValuationProgress(
+      loadedSubProjects.map((folder) => folder.picAsset ?? null),
+    );
+
     return computeCompletedSimpleReportSteps({
+      ...assetValuation,
       reportData: loadedProject?.reportData,
       assetImageCount:
         assetImageCount > 0 ? assetImageCount : (loadedProject?.assetImageCount ?? 0),

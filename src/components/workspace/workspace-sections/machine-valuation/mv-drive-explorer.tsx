@@ -37,6 +37,7 @@ import { MvProjectFoldersMenu } from "./mv-simple-report-navigation";
 import type { MvDriveFile, MvProject, MvSubProject } from "./types";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
 import { MvApiError, mvErrorMessage, mvFetchJson } from "./mv-api-client";
+import { useMvLiveRefresh } from "./mv-realtime";
 import { useMvI18n } from "./mv-i18n";
 
 function DrivePicPanelLoading() {
@@ -267,6 +268,14 @@ export default function MvDriveExplorer({
       setRefetching(false);
     }
   }, [load]);
+
+  // Live: files and folders added, renamed or deleted elsewhere appear without a manual refresh.
+  useMvLiveRefresh(projectId, () => load({ silent: true }), {
+    // Report data, attachments and inspector files are not shown in this explorer.
+    ignoreScopes: ["project", "attachment-jobs", "valuation-excel-files", "inspectorFiles", "workflow", "locations"],
+    paused: loading || uploading || creating,
+    minIntervalMs: 2500,
+  });
 
   useEffect(() => {
     const ac = new AbortController();

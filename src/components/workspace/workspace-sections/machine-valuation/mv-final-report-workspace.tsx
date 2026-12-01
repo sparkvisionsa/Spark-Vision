@@ -17,6 +17,14 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useProductPermissions } from "@/hooks/use-product-permissions";
+import { useResourceRefresh } from "@/components/support/realtime-provider";
+import {
+  confirmMvMediaCounts,
+  mvMediaCountsOutdated,
+  mvMediaVersion,
+  onMvMediaWritten,
+  settleMvMediaWrites,
+} from "@/lib/mv-media-writes";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,7 +48,6 @@ import {
 import {
   countProjectAssetImages,
   MvProjectReportHeader,
-  MvSimpleReportStepNavigation,
   mvSimpleReportStepHref,
   readVisitedSimpleReportSteps,
   type MvSimpleReportStepId,
@@ -106,6 +113,8 @@ type BusyAction =
 type PreviewState = {
   source: "word" | "pptx";
   url: string;
+  /** Images and attachments it was built from. */
+  mediaStamp?: string;
 };
 
 type ReportFormat = "word" | "pptx";
@@ -166,26 +175,15 @@ function companyDocumentTemplateOptions(
   });
 }
 
-function mergePositiveCount(incoming: number | undefined, previous: number | undefined): number | undefined {
-  if (typeof incoming === "number" && incoming > 0) return incoming;
-  if (typeof previous === "number" && previous > 0) return previous;
-  return incoming ?? previous;
-}
-
+/** Responses without counts (saving a setting) keep the known ones; a count of 0 is a count. */
 function mergeProjectSummaryCounts(previous: MvProject | null | undefined, incoming: MvProject): MvProject {
   return {
     ...incoming,
-    assetImageCount: mergePositiveCount(incoming.assetImageCount, previous?.assetImageCount),
-    selectedAssetImageCount:
-      incoming.selectedAssetImageCount ?? previous?.selectedAssetImageCount,
-    valuationAccountImageCount: mergePositiveCount(
-      incoming.valuationAccountImageCount,
-      previous?.valuationAccountImageCount,
-    ),
-    clientDocumentImageCount: mergePositiveCount(
-      incoming.clientDocumentImageCount,
-      previous?.clientDocumentImageCount,
-    ),
+    assetImageCount: incoming.assetImageCount ?? previous?.assetImageCount,
+    selectedAssetImageCount: incoming.selectedAssetImageCount ?? previous?.selectedAssetImageCount,
+    reportMediaStamp: incoming.reportMediaStamp ?? previous?.reportMediaStamp,
+    valuationAccountImageCount: incoming.valuationAccountImageCount ?? previous?.valuationAccountImageCount,
+    clientDocumentImageCount: incoming.clientDocumentImageCount ?? previous?.clientDocumentImageCount,
   };
 }
 
@@ -340,6 +338,10 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     }
   }, [projectId]);
 
+  /** The newest counts request wins, whatever order the answers arrive in. */
+  const countsSeqRef = useRef({ sent: 0, applied: 0 });
+  /** False from the moment an image changes until the server confirms the new counts. */
+  const [countsConfirmed, setCountsConfirmed] = useState(() => !mvMediaCountsOutdated(projectId));
   const load = useCallback(async (signal?: AbortSignal) => {
     const cached =
       readProjectSummaryCache(projectId, "report") ??
@@ -350,21 +352,42 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     }
     if (!(cached?.project?._id === projectId)) setLoading(true);
     setLoadError(null);
+    setCountsConfirmed(!mvMediaCountsOutdated(projectId));
     try {
+      // A deletion made on the previous screen may still be on its way to the server.
+      await settleMvMediaWrites(projectId);
+      if (signal?.aborted) return;
+      const version = mvMediaVersion(projectId);
+      const seq = ++countsSeqRef.current.sent;
       const { payload, error } = await loadProjectSummarySafe(projectId, {
         mode: "report",
         signal,
         timeoutMs: 30_000,
-        forceRefresh:
-          (cached?.project?.assetImageCount ?? 0) === 0 ||
-          typeof cached?.project?.selectedAssetImageCount !== "number",
+        // The cached copy above only paints the page instantly. The counts must come
+        // from the server on every visit: images may have been deleted or deselected since.
+        forceRefresh: true,
       });
       if (signal?.aborted) return;
       if (!payload?.project) {
         setLoadError(mvErrorMessage(error, t("report.finalReportPage.loadFailed")));
         return;
       }
-      setProject((current) => mergeProjectSummaryCounts(current ?? cached?.project, payload.project));
+      const newestCounts = seq >= countsSeqRef.current.applied;
+      if (newestCounts) countsSeqRef.current.applied = seq;
+      setProject((current) =>
+        newestCounts
+          ? mergeProjectSummaryCounts(current ?? cached?.project, payload.project)
+          : {
+              ...mergeProjectSummaryCounts(current ?? cached?.project, payload.project),
+              assetImageCount: current?.assetImageCount,
+              selectedAssetImageCount: current?.selectedAssetImageCount,
+              reportMediaStamp: current?.reportMediaStamp,
+            },
+      );
+      if (payload.project.selectedAssetImageCount != null) {
+        confirmMvMediaCounts(projectId, version);
+        setCountsConfirmed(!mvMediaCountsOutdated(projectId));
+      }
       setSubProjects((current) =>
         payload.subProjects && payload.subProjects.length > 0 ? payload.subProjects : current,
       );
@@ -392,6 +415,118 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  /**
+   * Keeps the summary counts live while the page stays open (an image deleted or
+   * deselected elsewhere, or the tab coming back into view). Only the counts are
+   * replaced, so a template choice being saved here is never overwritten.
+   */
+  const countsRefreshRef = useRef({ running: false, queued: false });
+  const refreshSummaryCounts = useCallback(async (): Promise<void> => {
+    const state = countsRefreshRef.current;
+    if (state.running) {
+      state.queued = true;
+      return;
+    }
+    state.running = true;
+    try {
+      await settleMvMediaWrites(projectId);
+      const version = mvMediaVersion(projectId);
+      const seq = ++countsSeqRef.current.sent;
+      const { payload, fromCache } = await loadProjectSummarySafe(projectId, {
+        mode: "report",
+        timeoutMs: 30_000,
+        forceRefresh: true,
+      });
+      const fresh = payload?.project;
+      if (!fresh || fromCache || seq < countsSeqRef.current.applied) return;
+      countsSeqRef.current.applied = seq;
+      if (fresh.selectedAssetImageCount != null) {
+        confirmMvMediaCounts(projectId, version);
+        setCountsConfirmed(!mvMediaCountsOutdated(projectId));
+      }
+      setProject((current) =>
+        current && current._id === fresh._id
+          ? {
+              ...current,
+              assetImageCount: fresh.assetImageCount ?? current.assetImageCount,
+              selectedAssetImageCount: fresh.selectedAssetImageCount ?? current.selectedAssetImageCount,
+              reportMediaStamp: fresh.reportMediaStamp ?? current.reportMediaStamp,
+              valuationAccountImageCount:
+                fresh.valuationAccountImageCount ?? current.valuationAccountImageCount,
+              clientDocumentImageCount: fresh.clientDocumentImageCount ?? current.clientDocumentImageCount,
+            }
+          : current,
+      );
+    } finally {
+      state.running = false;
+      if (state.queued) {
+        state.queued = false;
+        void refreshSummaryCounts();
+      }
+    }
+  }, [projectId]);
+  useResourceRefresh("mv", () => void refreshSummaryCounts(), projectId);
+  useResourceRefresh("assets", () => void refreshSummaryCounts(), projectId);
+  // Changes sent by this tab (a deletion still running when this page opened) refresh the
+  // counts the moment they finish, whether or not the live link is up.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = onMvMediaWritten(projectId, () => {
+      if (mvMediaCountsOutdated(projectId)) setCountsConfirmed(false);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void refreshSummaryCounts(), 150);
+    });
+    return () => {
+      stop();
+      if (timer) clearTimeout(timer);
+    };
+  }, [projectId, refreshSummaryCounts]);
+
+  /**
+   * Before building a Word/PowerPoint file: waits for image changes still being saved
+   * and returns the stamp of the images the file will contain.
+   */
+  const confirmReportMedia = useCallback(async (): Promise<string | undefined> => {
+    await settleMvMediaWrites(projectId, 20_000);
+    const version = mvMediaVersion(projectId);
+    const seq = ++countsSeqRef.current.sent;
+    const { payload, fromCache } = await loadProjectSummarySafe(projectId, {
+      mode: "report",
+      timeoutMs: 30_000,
+      forceRefresh: true,
+    });
+    const fresh = payload?.project;
+    if (!fresh || fromCache || fresh.selectedAssetImageCount == null) return undefined;
+    if (seq >= countsSeqRef.current.applied) {
+      countsSeqRef.current.applied = seq;
+      confirmMvMediaCounts(projectId, version);
+      setCountsConfirmed(!mvMediaCountsOutdated(projectId));
+      setProject((current) =>
+        current && current._id === fresh._id
+          ? {
+              ...current,
+              assetImageCount: fresh.assetImageCount,
+              selectedAssetImageCount: fresh.selectedAssetImageCount,
+              reportMediaStamp: fresh.reportMediaStamp,
+            }
+          : current,
+      );
+    }
+    return fresh.reportMediaStamp;
+  }, [projectId]);
+
+  // A preview built from other images (one was deleted, added or deselected since) is
+  // removed instead of being shown as if it were current.
+  useEffect(() => {
+    const stamp = project?.reportMediaStamp;
+    if (!stamp || busy) return;
+    setPreview((current) => {
+      if (!current?.mediaStamp || current.mediaStamp === stamp) return current;
+      URL.revokeObjectURL(current.url);
+      return null;
+    });
+  }, [busy, project?.reportMediaStamp]);
 
   useEffect(() => {
     let cancelled = false;
@@ -421,6 +556,26 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
       cancelled = true;
     };
   }, [projectId]);
+
+  // Live: a Word/PowerPoint template added, renamed or removed in the company
+  // settings updates the pickers here. A template that no longer exists is
+  // deselected by the effects below, so it can never be exported by mistake.
+  const refreshTemplatesLive = useCallback(async () => {
+    try {
+      const response = await fetch("/api/company/report-defaults", { credentials: "include", cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as { reportDefaults?: unknown };
+      setWordTemplates(companyDocumentTemplateOptions(data.reportDefaults, "word"));
+      setPptxTemplates(companyDocumentTemplateOptions(data.reportDefaults, "pptx"));
+    } catch {
+      // Keep the current list; the next change retries.
+    }
+  }, []);
+  useResourceRefresh("company", () => void refreshTemplatesLive(), undefined, {
+    includeSelf: false,
+    onVisible: false,
+    scopes: ["admin", "report-defaults"],
+  });
 
   useEffect(() => {
     if (!project || templatesLoading) return;
@@ -457,6 +612,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         format === "word"
           ? project.reportData?.clientDocumentsImagesPerRow
           : project.reportData?.pptxClientImagesPerRow,
+      mediaStamp: project.reportMediaStamp,
     });
     let cancelled = false;
     void readFinalReportPreviewCacheAsync(
@@ -467,7 +623,11 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
       setPreview((current) => {
         if (current?.source === format && current.url) return current;
         if (current?.url) URL.revokeObjectURL(current.url);
-        return { source: format, url: URL.createObjectURL(cached.blob) };
+        return {
+          source: format,
+          url: URL.createObjectURL(cached.blob),
+          mediaStamp: project.reportMediaStamp,
+        };
       });
     });
     return () => {
@@ -488,8 +648,14 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   }, [preview?.url]);
 
   const assetImageCount = useMemo(() => countProjectAssetImages(subProjects), [subProjects]);
-  const totalAssetImageCount = assetImageCount || project?.assetImageCount || 0;
-  const selectedAssetImageCount = project?.selectedAssetImageCount;
+  // The server count first: the folder list comes from the cache and may predate a deletion.
+  const totalAssetImageCount = project?.assetImageCount ?? assetImageCount;
+  // "…" until the server confirms the count: an old number is never shown as current.
+  const selectedAssetImageCount = !countsConfirmed
+    ? undefined
+    : project?.reportData?.includeAssetImages === false
+      ? 0
+      : project?.selectedAssetImageCount;
   const valuationImageCount = attachments?._id === projectId
     ? attachmentImageCount(attachments.valuationAccountingWorkspace)
     : project?.valuationAccountImageCount ?? attachmentImageCount(project?.valuationAccountingWorkspace);
@@ -532,10 +698,11 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     source: "word" | "pptx",
     blob: Blob,
     stamp: string,
+    mediaStamp: string | undefined,
   ) => {
     setPreview((current) => {
       if (current?.url) URL.revokeObjectURL(current.url);
-      return { source, url: URL.createObjectURL(blob) };
+      return { source, url: URL.createObjectURL(blob), mediaStamp };
     });
     writeFinalReportPreviewCache(finalReportPreviewCacheKey(projectId, source), {
       source,
@@ -725,6 +892,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
       );
       try {
         const projectName = project.name || t("projects.table.project");
+        const mediaStamp = await confirmReportMedia();
         const mergeInput = await prepareMvWordMergeInput({
           projectName,
           displayNumber: project.displayNumber,
@@ -769,7 +937,9 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
             updatedAt: project.updatedAt,
             assetImagesPerRow: project.reportData?.wordAssetImagesPerRow,
             clientImagesPerRow: project.reportData?.clientDocumentsImagesPerRow,
+            mediaStamp,
           }),
+          mediaStamp,
         );
         toast({ description: t("report.finalReportPage.previewReady") });
       } catch (error) {
@@ -785,7 +955,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         setBusyLabel("");
       }
     },
-    [busy, canDownloadReports, canGenerateReports, project, projectId, selectedWordTemplateId, setPreviewBlob, t, toast],
+    [busy, canDownloadReports, canGenerateReports, confirmReportMedia, project, projectId, selectedWordTemplateId, setPreviewBlob, t, toast],
   );
 
   const runPptx = useCallback(
@@ -808,6 +978,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
       );
       try {
         const projectName = project.name || t("projects.table.project");
+        const mediaStamp = await confirmReportMedia();
         const result = await mergePptxReportTemplateViaServer({
           projectId,
           templateId: selectedPptxTemplateId,
@@ -846,7 +1017,9 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
             updatedAt: project.updatedAt,
             assetImagesPerRow: project.reportData?.pptxAssetImagesPerRow,
             clientImagesPerRow: project.reportData?.pptxClientImagesPerRow,
+            mediaStamp,
           }),
+          mediaStamp,
         );
         toast({ description: t("report.finalReportPage.previewReady") });
       } catch (error) {
@@ -862,7 +1035,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         setBusyLabel("");
       }
     },
-    [busy, canDownloadReports, canGenerateReports, project, projectId, selectedPptxTemplateId, setPreviewBlob, t, toast],
+    [busy, canDownloadReports, canGenerateReports, confirmReportMedia, project, projectId, selectedPptxTemplateId, setPreviewBlob, t, toast],
   );
 
   if (!project) {
@@ -1212,7 +1385,6 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
           </Tabs>
         </main>
       </MvWorkflowPageScrollBody>
-      <MvSimpleReportStepNavigation projectId={projectId} activeStep="final-report" />
 
       <Dialog
         open={layoutSettingsFormat !== null}

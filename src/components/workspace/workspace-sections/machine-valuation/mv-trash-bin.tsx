@@ -10,6 +10,7 @@ import { invalidateMvApiCache } from "./mv-api-client";
 import { useMvI18n } from "./mv-i18n";
 import { parseProjectArchiveDate } from "./mv-project-archive-dates";
 import { invalidateProjectSummaryCache } from "./mv-project-summary-loader";
+import { useMvLiveRefresh } from "./mv-realtime";
 import { MvTopBar } from "./mv-ui";
 
 /** عنصر في سلة المحذوفات كما يعيده ‎`GET /api/mv/trash`‎. */
@@ -109,6 +110,14 @@ export default function MvTrashBin() {
     setData(null);
     void load();
   }, [authLoading, user?.id, user?.companyId, load, t]);
+
+  // Live: anything deleted, restored or purged elsewhere shows up here at once.
+  // This tab's own restore/purge already reloads the list in `afterChange`.
+  useMvLiveRefresh(undefined, () => load(), {
+    resources: ["mv"],
+    enabled: !authLoading && Boolean(user),
+    paused: busy !== null,
+  });
 
   const kindLabel = useCallback((kind: string) => {
     const key = `trash.kinds.${kind}`;

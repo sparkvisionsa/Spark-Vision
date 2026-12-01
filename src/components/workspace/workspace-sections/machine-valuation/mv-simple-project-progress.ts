@@ -3,6 +3,8 @@ import type { MvProjectReportData } from "./types";
 export type MvSimpleReportStepId =
   | "report-data"
   | "asset-images"
+  | "asset-valuation"
+  /** خطوة «القيمة» القديمة — صارت «حسابات القيمة» داخل المرفقات. */
   | "valuation-accounting"
   | "report-files"
   | "final-report";
@@ -72,7 +74,27 @@ export function isAssetImagesStepComplete(assetImageCount: number): boolean {
   return assetImageCount > 0;
 }
 
-/** إجراءات التقييم: صورة حسابات قيمة واحدة على الأقل (أي تاب من الثلاثة). */
+/** تقييم الأصول: كل أصول المشروع محدّدة «التقييم مكتمل». */
+export function isAssetValuationStepComplete(assetCount: number, valuedAssetCount: number): boolean {
+  return assetCount > 0 && valuedAssetCount >= assetCount;
+}
+
+/** يعدّ أصول المشروع وما اكتمل تقييمه منها في صفحة «تقييم الأصول». */
+export function countAssetValuationProgress(
+  picAssets: Array<{ valuation?: Record<string, unknown> | null } | null | undefined>,
+): { assetCount: number; valuedAssetCount: number } {
+  let assetCount = 0;
+  let valuedAssetCount = 0;
+  for (const pic of picAssets) {
+    if (!pic) continue;
+    assetCount += 1;
+    const x = (pic.valuation as { x?: { val?: { done?: unknown } } } | null | undefined)?.x;
+    if (x?.val?.done === true) valuedAssetCount += 1;
+  }
+  return { assetCount, valuedAssetCount };
+}
+
+/** حسابات القيمة (ضمن المرفقات): صورة حسابات قيمة واحدة على الأقل. */
 export function isValuationActionsStepComplete(valuationAccountImageCount: number): boolean {
   return valuationAccountImageCount > 0;
 }
@@ -102,6 +124,9 @@ export type MvSimpleStepCompletionInput = {
   valuationAccountImageCount?: number;
   clientDocumentImageCount?: number;
   sceCertificateImageCount?: number;
+  /** عدد أصول المشروع وعدد ما اكتمل تقييمه في «تقييم الأصول». */
+  assetCount?: number;
+  valuedAssetCount?: number;
   visitedFinalReport?: boolean;
   /** توافق مع الاستدعاءات القديمة */
   visitedReportPreview?: boolean;
@@ -118,12 +143,13 @@ export function computeCompletedSimpleReportSteps(
   if (isAssetImagesStepComplete(input.assetImageCount ?? 0)) {
     done.push("asset-images");
   }
-  if (isValuationActionsStepComplete(input.valuationAccountImageCount ?? 0)) {
-    done.push("valuation-accounting");
+  if (isAssetValuationStepComplete(input.assetCount ?? 0, input.valuedAssetCount ?? 0)) {
+    done.push("asset-valuation");
   }
   if (
     isClientFilesStepComplete(input.clientDocumentImageCount ?? 0) ||
-    isClientFilesStepComplete(input.sceCertificateImageCount ?? 0)
+    isClientFilesStepComplete(input.sceCertificateImageCount ?? 0) ||
+    isValuationActionsStepComplete(input.valuationAccountImageCount ?? 0)
   ) {
     done.push("report-files");
   }
@@ -148,6 +174,7 @@ export function projectProgressPctFromProject(project: {
   reportData?: MvProjectReportData | null;
   assetImageCount?: number;
   picAssetCount?: number;
+  valuedAssetCount?: number;
   valuationAccountImageCount?: number;
   clientDocumentImageCount?: number;
   sceCertificateImageCount?: number;
@@ -178,6 +205,8 @@ export function projectProgressPctFromProject(project: {
   return computeSimpleProjectProgressPct({
     reportData: project.reportData,
     assetImageCount: project.assetImageCount,
+    assetCount: project.picAssetCount,
+    valuedAssetCount: project.valuedAssetCount,
     valuationAccountImageCount,
     clientDocumentImageCount,
     sceCertificateImageCount,

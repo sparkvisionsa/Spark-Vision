@@ -6,6 +6,7 @@ import { useAuthTracking } from "@/components/auth-tracking-provider";
 import CompanyAdminDashboard from "@/components/company-admin-dashboard";
 import { useMvI18n } from "./mv-i18n";
 import MvSerialNumberingSettings from "./mv-serial-numbering-settings";
+import MvValuationSettings from "./mv-valuation-settings";
 import {
   MV_SETTINGS_SECTIONS,
   MV_SETTINGS_TABS,
@@ -27,10 +28,11 @@ export default function MvSettingsHub({
   const isCompanyAdmin = user?.role === "company_admin";
   const { can } = useProductPermissions("machine-valuation");
   const baseItems =
-    !isCompanyAdmin && section !== "general"
+    !isCompanyAdmin && section !== "general" && section !== "valuation"
       ? []
       : MV_SETTINGS_TABS[section];
   const items = baseItems.filter((item) => {
+    if (section === "valuation") return true;
     if (section === "report") return can("settings_reports.access");
     if (section === "serial-numbering") return can("settings_serial.access");
     if (item.key === "users") return can("settings_users.access");
@@ -94,6 +96,7 @@ export default function MvSettingsHub({
           />
         ) : null}
         {section === "serial-numbering" ? <MvSerialNumberingSettings /> : null}
+        {section === "valuation" ? <MvValuationSettings tab={tab} /> : null}
       </div>
     </div>
   );

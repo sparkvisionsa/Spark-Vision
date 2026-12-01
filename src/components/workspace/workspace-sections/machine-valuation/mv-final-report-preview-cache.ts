@@ -27,12 +27,15 @@ export function finalReportPreviewStamp(input: {
   updatedAt?: string | null;
   assetImagesPerRow?: number;
   clientImagesPerRow?: number;
+  /** Images and attachments the preview was built from: a preview of other images is never reused. */
+  mediaStamp?: string | null;
 }): string {
   return [
     input.templateId.trim(),
     String(input.updatedAt ?? "").trim(),
     String(input.assetImagesPerRow ?? ""),
     String(input.clientImagesPerRow ?? ""),
+    String(input.mediaStamp ?? ""),
   ].join("|");
 }
 

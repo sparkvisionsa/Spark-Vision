@@ -21,6 +21,7 @@ import {
   useMvI18n,
 } from "./mv-i18n";
 import { beginMvLoading } from "./mv-loading-state";
+import { MvLiveStatus } from "./mv-realtime";
 
 export type MvAssetType = "vehicles" | "machinery" | "electronics" | "furniture" | "other";
 export type MvSaveState = "idle" | "saving" | "saved" | "error";
@@ -271,7 +272,10 @@ export function MvTopBar({
           {status ? <span className="me-2">{status}</span> : null}
         </div>
 
-        {topBarTrailing ? <div className="ms-auto shrink-0">{topBarTrailing}</div> : null}
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          {topBarTrailing}
+          <MvLiveStatus />
+        </div>
       </div>
     </div>
   );
