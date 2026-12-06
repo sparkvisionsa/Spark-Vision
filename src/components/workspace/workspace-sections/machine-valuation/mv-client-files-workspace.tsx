@@ -48,7 +48,7 @@ import {
   readVisitedSimpleReportSteps,
   writeVisitedSimpleReportSteps,
 } from "./mv-simple-report-navigation";
-import { isImageOrPdfProjectFile, MvProjectFilesDialog } from "./mv-project-files-dialog";
+import { isClientFilesFolder, isImageOrPdfProjectFile, MvProjectFilesDialog } from "./mv-project-files-dialog";
 import type { MvProject } from "./types";
 
 interface MvClientFilesWorkspaceProps {
@@ -297,11 +297,6 @@ export default function MvClientFilesWorkspace({
       toast({ variant: "destructive", description: error instanceof Error ? error.message : t("assetImages.upload.localSaveFailed") });
     } finally { if (fileInputRef.current) fileInputRef.current.value = ""; }
   }, [canUpload, uploadUser, projectId, projectName, workspaceTitle, workspaceField, t, toast]);
-
-  const clientFolderMatcher = useCallback(
-    (folder: { name: string }) => /(?:^|\.)\s*ملفات العميل|client files/i.test(folder.name),
-    [],
-  );
 
   useEffect(() => watchAttachmentSnapshot(projectId, (fresh) => {
     if (pendingSaveRef.current || flushInFlightRef.current) return false;
@@ -589,7 +584,7 @@ export default function MvClientFilesWorkspace({
           projectId={projectId}
           open={projectFilesPickerOpen}
           onOpenChange={setProjectFilesPickerOpen}
-          initialFolderMatcher={clientFolderMatcher}
+          initialFolderMatcher={isClientFilesFolder}
           fileFilter={isImageOrPdfProjectFile}
           onPickFiles={ingestFiles}
         />

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useSupport } from "@/components/support/support-provider";
 import { developerRequestsHref, supportHref } from "@/components/support/support-types";
 import SupportNotifications from "@/components/support/support-notifications";
+import { MachineSidebarAutoCollapse } from "@/components/machine-sidebar-auto-collapse";
 
 /** مسار إعداد التقرير: تمرير داخلي فقط دون تحريك شريط الأدوات و«أقسام التقرير». */
 function isMvReportWorkspacePath(pathname: string) {
@@ -21,6 +22,7 @@ function isMvReportFlowChromePath(pathname: string) {
     parts[1] === "dashboard" ||
     parts[1] === "projects" ||
     parts[1] === "archive" ||
+    parts[1] === "trash" ||
     parts[1] === "company" ||
     parts[1] === "report-settings" ||
     parts[1] === "settings" ||
@@ -37,7 +39,6 @@ function isMvReportFlowChromePath(pathname: string) {
 import {
   ArrowLeft,
   ArrowRight,
-  Archive,
   Boxes,
   Building2,
   ChevronDown,
@@ -48,8 +49,10 @@ import {
   Headset,
   History,
   ListOrdered,
+  SlidersHorizontal,
   LogIn,
   Settings,
+  Trash2,
   Users,
   Wrench,
   type LucideIcon,
@@ -103,6 +106,7 @@ const MV_PANEL_SEGMENTS = [
   "dashboard",
   "projects",
   "archive",
+  "trash",
   "settings",
   "company",
   "report-settings",
@@ -127,7 +131,7 @@ function parseMachineValuationPath(pathname: string) {
 
   return {
     isProjectsList: panel === "dashboard" || panel === "projects",
-    isArchivePanel: panel === "archive",
+    isTrashPanel: panel === "trash" || panel === "archive",
     isProjectContext: panel !== null && !MV_PANEL_SEGMENTS.includes(panel),
     isSettingsPanel: settingsSection != null,
     settingsSection,
@@ -299,6 +303,7 @@ const SETTINGS_SECTION_ICONS = {
   general: Building2,
   report: ClipboardList,
   "serial-numbering": ListOrdered,
+  valuation: SlidersHorizontal,
 } as const;
 
 function MachineSidebarNav() {
@@ -310,7 +315,7 @@ function MachineSidebarNav() {
   const collapsed = !isMobile && state === "collapsed";
   const {
     isProjectsList,
-    isArchivePanel,
+    isTrashPanel,
     isProjectContext,
     isSettingsPanel,
     settingsSection,
@@ -327,11 +332,14 @@ function MachineSidebarNav() {
     if (isSettingsPanel) setSettingsOpen(true);
   }, [isSettingsPanel]);
 
+  // «إعدادات التقييم» خاصة بكل مستخدم فتظهر للجميع؛ بقية الأقسام لمدير الشركة.
   const settingsItemsBase = isCompanyAdmin
     ? MV_SETTINGS_SECTIONS
-    : MV_SETTINGS_SECTIONS.filter((item) => item.key === "general");
+    : MV_SETTINGS_SECTIONS.filter((item) => item.key === "general" || item.key === "valuation");
   const settingsItems = settingsItemsBase.filter((item) =>
-    item.key === "report"
+    item.key === "valuation"
+      ? true
+      : item.key === "report"
       ? can("settings_reports.access")
       : item.key === "serial-numbering"
         ? can("settings_serial.access")
@@ -348,14 +356,18 @@ function MachineSidebarNav() {
       back: !isProjectsList,
       tooltip: isProjectsList ? undefined : t("navigation.backToProjects"),
     },
+  ].filter(() => can("projects.access"));
+
+  // سلة المحذوفات في أسفل الشريط، وتظهر لكل الأدوار: كل مستخدم يرى فيها ما حذفه بنفسه.
+  const trashItems: MachineNavItem[] = [
     {
-      key: "archive",
-      href: "/machine-valuation/archive",
-      label: t("navigation.archive"),
-      icon: Archive,
-      active: isArchivePanel,
+      key: "trash",
+      href: "/machine-valuation/trash",
+      label: t("navigation.trash"),
+      icon: Trash2,
+      active: isTrashPanel,
     },
-  ].filter((item) => item.key !== "projects" && item.key !== "archive" ? true : can("projects.access"));
+  ];
 
   const afterSettingsItems: MachineNavItem[] = [
     {
@@ -480,9 +492,10 @@ function MachineSidebarNav() {
           <MachineNavLinks items={afterSettingsItems} />
         </SidebarGroupContent>
       </SidebarGroup>
-      <SidebarGroup className="-mx-1.5 w-auto border-t border-white/10 px-1.5 py-0">
+      {/* أسفل الشريط: الدعم والتذاكر ثم سلة المحذوفات تحته مباشرة. */}
+      <SidebarGroup className="-mx-1.5 mt-auto w-auto border-t border-white/10 px-1.5 py-0">
         <SidebarGroupContent>
-          <MachineNavLinks items={supportItems} />
+          <MachineNavLinks items={[...supportItems, ...trashItems]} />
         </SidebarGroupContent>
       </SidebarGroup>
     </SidebarContent>
@@ -620,7 +633,9 @@ function MachineValuationShellInner({ children }: { children: ReactNode }) {
           side={isArabic ? "right" : "left"}
           variant="floating"
           collapsible="icon"
-          className="top-14 z-20 border-0 bg-transparent text-slate-100 shadow-none"
+          // الشريط يبدأ تحت الشريط العلوي (‎top-14‎)، فارتفاعه الشاشة ناقص ارتفاع ذلك الشريط؛
+          // بارتفاع الشاشة كاملاً كان أسفله (وفيه سلة المحذوفات) يقع خارج الشاشة.
+          className="top-14 z-20 h-[calc(100svh-3.5rem)] border-0 bg-transparent text-slate-100 shadow-none"
         >
           <SidebarHeader className="gap-0 p-0">
             <div className="border-b border-white/10 p-1.5">
@@ -636,6 +651,7 @@ function MachineValuationShellInner({ children }: { children: ReactNode }) {
         </Sidebar>
 
         <MachineSidebarToggleArrow />
+        <MachineSidebarAutoCollapse />
 
         <MachineWorkspace>{children}</MachineWorkspace>
       </SidebarProvider>

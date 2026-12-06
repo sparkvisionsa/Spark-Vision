@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { FileText, ShieldCheck } from "lucide-react";
+import { Calculator, FileText, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { MvProjectReportHeader, MvSimpleReportStepNavigation } from "./mv-simple-report-navigation";
+import { MvProjectReportHeader } from "./mv-simple-report-navigation";
 import { MvWorkflowPageFrame } from "./mv-workflow-page-frame";
 import { useMvI18n } from "./mv-i18n";
 
-type AttachmentTab = "client" | "certificate";
+type AttachmentTab = "client" | "certificate" | "valuation";
 
 function MvAttachmentPanelLoading() {
   return (
@@ -23,11 +23,17 @@ const MvClientFilesWorkspace = dynamic(
   { loading: () => <MvAttachmentPanelLoading /> },
 );
 
-function tabFromHash(): AttachmentTab {
-  if (typeof window === "undefined") return "client";
+/** «حسابات القيمة»: صفحة القيمة الرئيسية نفسها، معروضة داخل المرفقات. */
+const MvValuationAccountingWorkspace = dynamic(
+  () => import("./mv-valuation-accounting-workspace"),
+  { loading: () => <MvAttachmentPanelLoading /> },
+);
+
+function tabFromHash(fallback: AttachmentTab = "client"): AttachmentTab {
+  if (typeof window === "undefined") return fallback;
   const value = window.location.hash.replace("#", "");
-  if (value === "client" || value === "certificate") return value;
-  return "client";
+  if (value === "client" || value === "certificate" || value === "valuation") return value;
+  return fallback;
 }
 
 const attachmentTabs = [
@@ -43,17 +49,30 @@ const attachmentTabs = [
     icon: ShieldCheck,
     iconClassName: "bg-emerald-100 text-emerald-700",
   },
+  {
+    id: "valuation" as const,
+    title: "حسابات القيمة",
+    icon: Calculator,
+    iconClassName: "bg-sky-100 text-sky-700",
+  },
 ];
 
-export default function MvReportFilesHub({ projectId }: { projectId: string }) {
+export default function MvReportFilesHub({
+  projectId,
+  initialTab = "client",
+}: {
+  projectId: string;
+  /** التبويب المفتوح عند غياب ‎#hash‎ (المسار القديم ‎/workflow/valuation‎ يفتح «حسابات القيمة»). */
+  initialTab?: AttachmentTab;
+}) {
   const { dir } = useMvI18n();
-  const [tab, setTab] = useState<AttachmentTab>(tabFromHash);
+  const [tab, setTab] = useState<AttachmentTab>(() => tabFromHash(initialTab));
 
   useEffect(() => {
-    const syncTabFromHash = () => setTab(tabFromHash());
+    const syncTabFromHash = () => setTab(tabFromHash(initialTab));
     window.addEventListener("hashchange", syncTabFromHash);
     return () => window.removeEventListener("hashchange", syncTabFromHash);
-  }, []);
+  }, [initialTab]);
 
   useEffect(() => {
     const nextHash = "#" + tab;
@@ -111,11 +130,11 @@ export default function MvReportFilesHub({ projectId }: { projectId: string }) {
             <div className="min-h-0 flex-1">
               {tab === "client" ? <MvClientFilesWorkspace projectId={projectId} embedded /> : null}
               {tab === "certificate" ? <MvClientFilesWorkspace projectId={projectId} kind="certificate" embedded /> : null}
+              {tab === "valuation" ? <MvValuationAccountingWorkspace projectId={projectId} embedded /> : null}
             </div>
           </div>
         </section>
       </main>
-      <MvSimpleReportStepNavigation projectId={projectId} activeStep="report-files" />
     </MvWorkflowPageFrame>
   );
 }

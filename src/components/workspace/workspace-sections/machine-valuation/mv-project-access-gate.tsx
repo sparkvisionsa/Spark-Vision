@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthTracking } from "@/components/auth-tracking-provider";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
+import type { ResourceChange } from "@/components/support/realtime-provider";
 import { MvPageLoading } from "./mv-ui";
 import { useMvI18n } from "./mv-i18n";
+import { useMvLiveRefresh } from "./mv-realtime";
 
 type AccessState = "checking" | "allowed" | "retry";
 
@@ -24,6 +27,7 @@ export function MvProjectAccessGate({
   const { user, loading } = useAuthTracking();
   const { t } = useMvI18n();
   const router = useRouter();
+  const { toast } = useToast();
   const [state, setState] = useState<AccessState>("checking");
   const [attempt, setAttempt] = useState(0);
 
@@ -64,6 +68,36 @@ export function MvProjectAccessGate({
     })();
     return () => controller.abort();
   }, [attempt, loading, projectId, router, user?.companyId, user?.id, user?.role]);
+
+  /**
+   * Live: the project may be deleted (or access to it withdrawn) by someone else
+   * while this workspace is open. Re-ask the server, without unmounting anything,
+   * and leave only on a definite "no": a network hiccup never throws the user out.
+   */
+  const recheckAccess = useCallback(
+    async (change?: ResourceChange) => {
+      // Ordinary saves cannot remove the project; only a deletion (or a reconnection,
+      // after which a deletion may have been missed) is worth a request.
+      if (change && !change.methods.includes("DELETE")) return;
+      try {
+        const response = await fetch(
+          `/api/mv/projects/${encodeURIComponent(projectId)}?picAssetMode=report`,
+          { credentials: "include", cache: "no-store" },
+        );
+        if (response.status !== 403 && response.status !== 404) return;
+        toast({ variant: "destructive", description: t("realtime.projectUnavailable") });
+        router.replace("/machine-valuation/projects");
+      } catch {
+        /* offline: keep the workspace, the next event checks again */
+      }
+    },
+    [projectId, router, t, toast],
+  );
+  useMvLiveRefresh(projectId, recheckAccess, {
+    resources: ["mv"],
+    scopes: ["project", "permanent"],
+    enabled: state === "allowed",
+  });
 
   if (state === "allowed") return <>{children}</>;
 

@@ -5,7 +5,7 @@ import { mvBackendOriginForProxy } from "@/lib/mv-backend-origin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const FORWARD_HEADERS = ["cookie", "authorization", "content-type", "x-csrf-token", "x-request-id"] as const;
+const FORWARD_HEADERS = ["cookie", "authorization", "content-type", "x-csrf-token", "x-request-id", "x-sv-client-id"] as const;
 
 function collectSetCookieHeaders(upstream: Response): string[] {
   const anyHeaders = upstream.headers as unknown as { getSetCookie?: () => string[] };

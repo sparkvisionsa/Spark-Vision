@@ -10,7 +10,7 @@ export function getSimpleReportSteps(t: MvT) {
   return [
     { id: "report-data" as MvSimpleReportStepId, title: t("navigation.simpleReportSteps.reportData") },
     { id: "asset-images" as MvSimpleReportStepId, title: t("navigation.simpleReportSteps.assetImages") },
-    { id: "valuation-accounting" as MvSimpleReportStepId, title: t("navigation.simpleReportSteps.valuationAccounts") },
+    { id: "asset-valuation" as MvSimpleReportStepId, title: t("navigation.simpleReportSteps.assetValuation") },
     { id: "report-files" as MvSimpleReportStepId, title: t("navigation.simpleReportSteps.reportFiles") },
     { id: "final-report" as MvSimpleReportStepId, title: t("navigation.simpleReportSteps.finalReport") },
   ];
@@ -79,8 +79,10 @@ export function getWorkflowStatusOptions() {
   const en = createMvT(mvTranslations.en as Record<string, unknown>);
   const rows: { value: MvProjectWorkflowStatus; labelAr: string; labelEn: string }[] = [
     { value: "new", labelAr: ar("status.workflow.new"), labelEn: en("status.workflow.new") },
-    { value: "review", labelAr: ar("status.workflow.review"), labelEn: en("status.workflow.review") },
-    { value: "approved", labelAr: ar("status.workflow.approved"), labelEn: en("status.workflow.approved") },
+    { value: "in_progress", labelAr: ar("status.workflow.in_progress"), labelEn: en("status.workflow.in_progress") },
+    { value: "completed", labelAr: ar("status.workflow.completed"), labelEn: en("status.workflow.completed") },
+    { value: "on_hold", labelAr: ar("status.workflow.on_hold"), labelEn: en("status.workflow.on_hold") },
+    { value: "cancelled", labelAr: ar("status.workflow.cancelled"), labelEn: en("status.workflow.cancelled") },
   ];
   return rows;
 }

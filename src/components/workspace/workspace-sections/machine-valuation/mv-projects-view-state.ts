@@ -1,6 +1,12 @@
 export const MV_PROJECTS_PAGE_SIZES = [5, 10, 50, 100] as const;
 export type MvProjectsPageSize = (typeof MV_PROJECTS_PAGE_SIZES)[number];
-export type MvProjectsStoredStatusFilter = "all" | "new" | "review" | "approved";
+export type MvProjectsStoredStatusFilter =
+  | "all"
+  | "new"
+  | "in_progress"
+  | "completed"
+  | "on_hold"
+  | "cancelled";
 
 export type MvProjectsViewState = {
   currentPage: number;
@@ -8,6 +14,10 @@ export type MvProjectsViewState = {
   projectQuery: string;
   statusFilter: MvProjectsStoredStatusFilter;
   sortRecentlyWorked: boolean;
+  /** بطاقة شريط المراحل المختارة (`inspection`… أو `s:on_hold`/`s:cancelled`)، أو null. */
+  stageCard: string | null;
+  /** نوع المشروع (معرّف نموذج بيانات التقرير) أو "all". */
+  projectType: string;
 };
 
 export const DEFAULT_MV_PROJECTS_VIEW_STATE: MvProjectsViewState = {
@@ -16,10 +26,23 @@ export const DEFAULT_MV_PROJECTS_VIEW_STATE: MvProjectsViewState = {
   projectQuery: "",
   statusFilter: "all",
   sortRecentlyWorked: false,
+  stageCard: null,
+  projectType: "all",
 };
 
 const MV_PROJECTS_VIEW_STATE_KEY = "mv:projects:view:v1";
-const STATUS_FILTERS = new Set<MvProjectsStoredStatusFilter>(["all", "new", "review", "approved"]);
+const STATUS_FILTERS = new Set<MvProjectsStoredStatusFilter>([
+  "all",
+  "new",
+  "in_progress",
+  "completed",
+  "on_hold",
+  "cancelled",
+]);
+const LEGACY_STATUS_FILTERS: Record<string, MvProjectsStoredStatusFilter> = {
+  review: "in_progress",
+  approved: "completed",
+};
 
 export function normalizeMvProjectsViewState(value: unknown): MvProjectsViewState {
   if (!value || typeof value !== "object") return { ...DEFAULT_MV_PROJECTS_VIEW_STATE };
@@ -34,7 +57,9 @@ export function normalizeMvProjectsViewState(value: unknown): MvProjectsViewStat
   const statusFilter = typeof raw.statusFilter === "string" &&
     STATUS_FILTERS.has(raw.statusFilter as MvProjectsStoredStatusFilter)
     ? raw.statusFilter as MvProjectsStoredStatusFilter
-    : DEFAULT_MV_PROJECTS_VIEW_STATE.statusFilter;
+    : typeof raw.statusFilter === "string" && LEGACY_STATUS_FILTERS[raw.statusFilter]
+      ? LEGACY_STATUS_FILTERS[raw.statusFilter]!
+      : DEFAULT_MV_PROJECTS_VIEW_STATE.statusFilter;
 
   return {
     currentPage,
@@ -42,6 +67,12 @@ export function normalizeMvProjectsViewState(value: unknown): MvProjectsViewStat
     projectQuery: typeof raw.projectQuery === "string" ? raw.projectQuery.slice(0, 200) : "",
     statusFilter,
     sortRecentlyWorked: raw.sortRecentlyWorked === true,
+    stageCard: typeof raw.stageCard === "string" && raw.stageCard.trim()
+      ? raw.stageCard.trim().slice(0, 40)
+      : null,
+    projectType: typeof raw.projectType === "string" && raw.projectType.trim()
+      ? raw.projectType.trim().slice(0, 120)
+      : "all",
   };
 }
 

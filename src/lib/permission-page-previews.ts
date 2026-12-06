@@ -26,7 +26,10 @@ const DESTINATIONS: Partial<Record<ValueTechProductId, Record<string, Permission
       destination("inspector-files", nav.projectFolders.inspectorFiles, "/machine-valuation/:projectId/inspector-files"),
       destination("project-files", nav.projectFolders.openFilesShort, "/machine-valuation/:projectId/files"),
     ],
-    valuation: [destination("valuation", nav.simpleReportSteps.valuationAccounts, "/machine-valuation/:projectId/workflow/valuation")],
+    valuation: [
+      destination("asset-valuation", nav.simpleReportSteps.assetValuation, "/machine-valuation/:projectId/workflow/asset-valuation"),
+      destination("valuation", nav.simpleReportSteps.valuationAccounts, "/machine-valuation/:projectId/workflow/valuation"),
+    ],
     reports: [destination("report", nav.simpleReportSteps.finalReport, "/machine-valuation/:projectId/workflow/final-report")],
     data_extraction: [destination("extraction", nav.dataExtraction, "/machine-valuation/data-extraction")],
     clients: [destination("clients", nav.clients, "/machine-valuation/clients")],

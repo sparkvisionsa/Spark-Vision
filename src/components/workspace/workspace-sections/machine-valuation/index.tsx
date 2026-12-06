@@ -9,6 +9,7 @@ import { MvPageLoading } from "./mv-ui";
 import { loadClientChunk } from "@/lib/load-client-chunk";
 import { resolveSettingsSection, resolveSettingsTab } from "./mv-settings-nav";
 import { MvProjectAccessGate } from "./mv-project-access-gate";
+import { useMvRealtimeCacheSync } from "./mv-realtime";
 
 /** هيكل خفيف أثناء تحميل مقطع ديناميكي — دون تغطية كاملة للشاشة (يختلف عن PageTransitionLoader لجذر الـ workspace). */
 function MvRouteSkeleton() {
@@ -23,20 +24,20 @@ function lazyPage<T extends { default: ComponentType<any> }>(loader: () => Promi
 }
 
 const ProjectsList = lazyPage(() => import("./projects-list"));
-const MvProjectArchive = lazyPage(() => import("./mv-project-archive"));
+const MvTrashBin = lazyPage(() => import("./mv-trash-bin"));
 const ClientsPage = lazyPage(() => import("@/components/clients/clients-page"));
 const MvSettingsHub = lazyPage(() => import("./mv-settings-hub"));
 const MvDriveExplorer = lazyPage(() => import("./mv-drive-explorer"));
 const MvInspectorFilesWorkspace = lazyPage(() => import("./mv-inspector-files-workspace"));
 const SubProjectDetail = lazyPage(() => import("./sub-project-detail"));
 const MvWorkflowShell = lazyPage(() => import("./mv-workflow-shell"));
-const MvValuationShell = lazyPage(() => import("./mv-valuation-shell"));
 const MvClientFilesShell = lazyPage(() => import("./mv-client-files-shell"));
 const SupportPage = lazyPage(() => import("@/components/support/support-page"));
 const DeveloperRequestsPage = lazyPage(() => import("@/components/support/developer-requests-page"));
 const MvDataExtractionWorkspace = lazyPage(() => import("./mv-data-extraction-workspace"));
 const MvSceCertificateShell = lazyPage(() => import("./mv-sce-certificate-shell"));
 const MvReportFilesHub = lazyPage(() => import("./mv-report-files-hub"));
+const MvAssetValuationWorkspace = lazyPage(() => import("./mv-asset-valuation-workspace"));
 const MvReportDataWorkspace = lazyPage(() => import("./mv-report-data-workspace"));
 const MvFinalReportWorkspace = lazyPage(() => import("./mv-final-report-workspace"));
 
@@ -52,7 +53,8 @@ function parseMvPath(pathname: string) {
   if (segments[0] === "support") return { view: "support" as const, segments };
   if (segments[0] === "developer-requests") return { view: "developer-requests" as const, segments };
   if (segments[0] === "data-extraction") return { view: "data-extraction" as const, segments };
-  if (segments[0] === "archive") return { view: "archive" as const, segments };
+  // «archive» هو المسار القديم لأرشيف المشاريع؛ صار سلة المحذوفات الموحّدة.
+  if (segments[0] === "trash" || segments[0] === "archive") return { view: "trash" as const, segments };
   if (segments[0] === "dashboard") {
     return { view: "projects" as const, segments };
   }
@@ -104,6 +106,10 @@ function parseMvPath(pathname: string) {
       if (segments[2] === "report" && segments.length === 3) {
         return { view: "final-report-workflow" as const, projectId, segments };
       }
+      if (segments[2] === "asset-valuation") {
+        return { view: "asset-valuation-workflow" as const, projectId, segments };
+      }
+      // «القيمة» صارت «حسابات القيمة» داخل المرفقات — المسار القديم يفتحها هناك.
       if (segments[2] === "valuation") {
         return { view: "valuation-workflow" as const, projectId, segments };
       }
@@ -152,6 +158,9 @@ function parseMvPath(pathname: string) {
 
 export default function MachineValuationSection() {
   const { currentPath } = useMvInPageNavigation();
+  // One listener for the whole section: a change made anywhere drops the cached
+  // copies it made stale, whichever screen happens to be open.
+  useMvRealtimeCacheSync();
   const pathname = currentPath || "/machine-valuation";
   const route = useMemo(() => parseMvPath(pathname), [pathname]);
 
@@ -162,8 +171,8 @@ export default function MachineValuationSection() {
       return <DeveloperRequestsPage />;
     case "data-extraction":
       return <MvDataExtractionWorkspace />;
-    case "archive":
-      return <MvProjectArchive />;
+    case "trash":
+      return <MvTrashBin />;
     case "settings":
       return (
         <MvSettingsHub
@@ -183,8 +192,10 @@ export default function MachineValuationSection() {
           />
         </MvProjectAccessGate>
       );
+    case "asset-valuation-workflow":
+      return <MvProjectAccessGate projectId={route.projectId!}><MvAssetValuationWorkspace projectId={route.projectId!} /></MvProjectAccessGate>;
     case "valuation-workflow":
-      return <MvProjectAccessGate projectId={route.projectId!}><MvValuationShell projectId={route.projectId!} /></MvProjectAccessGate>;
+      return <MvProjectAccessGate projectId={route.projectId!}><MvReportFilesHub projectId={route.projectId!} initialTab="valuation" /></MvProjectAccessGate>;
     case "client-files-workflow":
       return <MvProjectAccessGate projectId={route.projectId!}><MvClientFilesShell projectId={route.projectId!} /></MvProjectAccessGate>;
     case "report-files-workflow":

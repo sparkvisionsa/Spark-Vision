@@ -18,7 +18,7 @@ const FORWARD_HEADERS = [
   "x-csrf-token",
   "x-upload-offset",
   "x-upload-length",
-  "x-request-id",
+  "x-request-id", "x-sv-client-id",
 ] as const;
 
 const RESPONSE_HEADERS = [

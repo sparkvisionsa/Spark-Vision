@@ -11,6 +11,8 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { toApiUrl } from "@/lib/api-url";
+import { withRealtimeClientHeader } from "@/lib/realtime-client";
+import { trackMvMediaRequest } from "@/lib/mv-media-writes";
 import {
   getAuthSessionEpoch,
   isCurrentAuthSessionEpoch,
@@ -681,7 +683,11 @@ export default function AuthTrackingProvider({
       const method = init?.method ?? "GET";
       const start = performance.now();
       const authEpochAtStart = getAuthSessionEpoch();
-      const response = await originalFetch(input, init);
+      // Writes carry this tab's id so its own realtime echo can be told apart.
+      const pendingResponse = originalFetch(input, withRealtimeClientHeader(input, init));
+      // Screens showing project images wait for, and follow, the writes that change them.
+      trackMvMediaRequest(input, init, pendingResponse);
+      const response = await pendingResponse;
       // A response started by the previous user/company must not be consumed
       // after credentials have changed. Returning 401 also stops callers that
       // write fetched data into component or browser caches.

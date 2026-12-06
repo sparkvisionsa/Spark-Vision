@@ -24,7 +24,7 @@ const FORWARD_HEADERS = [
   "content-type",
   "range",
   "x-csrf-token",
-  "x-request-id",
+  "x-request-id", "x-sv-client-id",
 ] as const;
 
 /**

@@ -44,6 +44,7 @@ import { useAuthTracking } from "@/components/auth-tracking-provider";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
 import { useProductPermissions } from "@/hooks/use-product-permissions";
+import { useMvLiveRefresh } from "./mv-realtime";
 
 type Field = {
   id: string;
@@ -228,6 +229,35 @@ export default function MvDataExtractionWorkspace() {
     void loadHistory(undefined, controller.signal);
     return () => controller.abort();
   }, [identity, loadHistory, user?.id]);
+
+  // Live: extractions saved, renamed or deleted from another tab or device of this
+  // account. Only the list is refreshed; the result open for editing is left alone.
+  const historyCountRef = useRef(0);
+  historyCountRef.current = history.length;
+  const refreshHistoryHead = useCallback(async () => {
+    const owner = currentIdentity.current;
+    try {
+      const result = await request<HistoryResponse>(API + "/history");
+      if (currentIdentity.current !== owner) return;
+      if (historyCountRef.current <= result.items.length) {
+        // Only the first page was loaded: the server's first page is the whole truth.
+        setHistory(result.items);
+        setNextCursor(result.nextCursor);
+        return;
+      }
+      // Older pages were loaded too: put the fresh page first and keep the older rows.
+      const fresh = new Set(result.items.map((item) => item.id));
+      setHistory((current) => [...result.items, ...current.filter((item) => !fresh.has(item.id))]);
+    } catch {
+      // A background refresh never interrupts the user; the next change retries.
+    }
+  }, [request]);
+  useMvLiveRefresh(undefined, refreshHistoryHead, {
+    resources: ["mv"],
+    scopes: ["data-extraction"],
+    enabled: Boolean(user?.id),
+    paused: processing || saving || loadingHistory,
+  });
 
   useEffect(() => {
     if (!dirty && !processing) return;
@@ -1192,8 +1222,8 @@ export default function MvDataExtractionWorkspace() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
-                "سيتم حذف الأصل والصورة المصغرة والبيانات المستخرجة لهذا الملف.",
-                "The source, thumbnail and extracted data for this file will be deleted.",
+                "سيُنقل الملف ببياناته المستخرجة إلى سلة المحذوفات، ويمكن استعادته منها.",
+                "The file and its extracted data move to the trash and can be restored from there.",
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>

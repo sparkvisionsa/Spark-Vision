@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useResourceRefresh } from "@/components/support/realtime-provider";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -502,6 +503,35 @@ export default function ClientsPage({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Live: clients added or edited by a colleague, or from another tab, appear in
+  // the list. Only the list is reread, and never while a client is being edited.
+  const refreshClientsLive = useCallback(async () => {
+    try {
+      setClients(await apiJson<Client[]>(withProductQuery("/api/clients")));
+    } catch {
+      // A background refresh never interrupts the user; the next change retries.
+    }
+  }, [withProductQuery]);
+  const clientsEditing = clientEditorOpen || typeModalOpen || templateModalOpen || savingClient || loading;
+  const clientsRefreshHeldRef = useRef(false);
+  useResourceRefresh(
+    "clients",
+    () => {
+      if (clientsEditing) {
+        clientsRefreshHeldRef.current = true;
+        return;
+      }
+      void refreshClientsLive();
+    },
+    undefined,
+    { includeSelf: false, onVisible: false },
+  );
+  useEffect(() => {
+    if (clientsEditing || !clientsRefreshHeldRef.current) return;
+    clientsRefreshHeldRef.current = false;
+    void refreshClientsLive();
+  }, [clientsEditing, refreshClientsLive]);
 
   const openCreateTemplateCb = useCallback(() => {
     setTemplateModalMode("create");
@@ -2161,7 +2191,9 @@ export default function ClientsPage({
                 حذف العميل؟
               </AlertDialogTitle>
               <AlertDialogDescription className="text-[11px] text-white/70 mt-0.5">
-                لا يمكن التراجع عن هذا الإجراء.
+                {isMachineProduct
+                  ? "سيُنقل العميل إلى سلة المحذوفات ويمكن استعادته منها."
+                  : "لا يمكن التراجع عن هذا الإجراء."}
               </AlertDialogDescription>
             </div>
           </div>
@@ -2174,7 +2206,7 @@ export default function ClientsPage({
               onClick={() => void confirmDeleteClient()}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              حذف نهائي
+              {isMachineProduct ? "حذف" : "حذف نهائي"}
             </AlertDialogAction>
           </div>
         </AlertDialogContent>
