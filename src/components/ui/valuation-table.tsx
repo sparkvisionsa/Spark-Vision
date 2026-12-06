@@ -88,7 +88,26 @@ export type ApiTransaction = {
   neighborhoodName?: string;
   imagesCount?: number;
   attachmentsCount?: number;
+
+  reportId?: string;
+  taqeemStatus?: string; // "sent-approver" | "approved" (set by backend)
 };
+
+export type TaqeemFilter =
+  | "new"
+  | "submitted"
+  | "sent-approver"
+  | "approved"
+  | null;
+
+export function getTaqeemState(tx: {
+  reportId?: string;
+  taqeemStatus?: string;
+}): Exclude<TaqeemFilter, null> {
+  if (tx.taqeemStatus === "approved") return "approved";
+  if (tx.taqeemStatus === "sent-approver") return "sent-approver";
+  return String(tx.reportId ?? "").trim() ? "submitted" : "new";
+}
 
 type ValuationRow = {
   id: string;
@@ -3671,6 +3690,95 @@ function PriorityBadge({ priority, t }: { priority: Priority; t: Copy }) {
   );
 }
 
+// ─── Inspectors cell ──────────────────────────────────────────────────────────
+
+function InspectorsCell({
+  names,
+  fallback,
+  label,
+  isRtl,
+}: {
+  names: string[];
+  fallback: string;
+  label: string;
+  isRtl: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+
+  // Nothing assigned → show legacy value (or dash)
+  if (names.length === 0) {
+    return (
+      <div className="ms-2 w-24 min-w-0 shrink-0">
+        <strong className="block truncate text-[12.5px] text-slate-800">
+          {fallback}
+        </strong>
+        <span className="text-[10.5px] text-[#6f7f95]">{label}</span>
+      </div>
+    );
+  }
+
+  // Single inspector → just the name
+  if (names.length === 1) {
+    return (
+      <div className="ms-2 w-24 min-w-0 shrink-0">
+        <strong
+          className="block truncate text-[12.5px] text-slate-800"
+          title={names[0]}
+        >
+          {names[0]}
+        </strong>
+        <span className="text-[10.5px] text-[#6f7f95]">{label}</span>
+      </div>
+    );
+  }
+
+  // Multiple → first name + "+N" badge, full list on hover
+  return (
+    <div
+      className="relative ms-2 w-24 min-w-0 shrink-0"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-center gap-1">
+        <strong className="block min-w-0 truncate text-[12.5px] text-slate-800">
+          {names[0]}
+        </strong>
+        <span className="shrink-0 rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600 ring-1 ring-inset ring-indigo-100">
+          +{names.length - 1}
+        </span>
+      </div>
+      <span className="text-[10.5px] text-[#6f7f95]">{label}</span>
+
+      {open && (
+        <div
+          className={cn(
+            "absolute top-full z-30 mt-1 min-w-[170px] max-w-[240px] rounded-xl border border-slate-200 bg-white p-2 shadow-xl",
+            isRtl ? "right-0" : "left-0",
+          )}
+        >
+          <p className="mb-1 px-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            {label} ({names.length})
+          </p>
+          <ul className="max-h-48 space-y-0.5 overflow-y-auto">
+            {names.map((n, i) => (
+              <li
+                key={i}
+                className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[9px] font-bold text-indigo-600">
+                  {n.trim()[0] ?? "?"}
+                </span>
+                <span className="truncate">{n}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Row ──────────────────────────────────────────────────────────────────────
 
 function ValuationTableRow({
@@ -3685,8 +3793,12 @@ function ValuationTableRow({
   onAssignInspectors,
   onDuplicate,
   onDownloadPdf,
+  inspectorNames,
+  isRtl,
   t,
 }: {
+  inspectorNames: string[];
+  isRtl: boolean;
   row: ValuationRow;
   isSelected: boolean;
   onToggleSelect: () => void;
@@ -3822,12 +3934,12 @@ function ValuationTableRow({
         </div>
 
         {/* Inspector */}
-               <div className="ms-2 w-24 min-w-0 shrink-0">
-                 <strong className="block truncate text-[12.5px] text-slate-800">
-                   {row.inspector}
-                 </strong>
-                 <span className="text-[10.5px] text-[#6f7f95]">{t.inspector}</span>
-               </div>
+        <InspectorsCell
+          names={inspectorNames}
+          fallback={row.inspector}
+          label={t.inspector}
+          isRtl={isRtl}
+        />
 
         {/* Actions — 4-col icon grid, matches HTML .r-actions */}
         <div
@@ -4035,8 +4147,8 @@ function ColumnHeader({
 type ValuationTableProps = {
   className?: string;
   embedded?: boolean;   // ← new
-
   filterValues?: RealEstateSearchValues | null; // ← add
+  taqeemFilter?: TaqeemFilter;
   onOpenTransaction?: (id: string) => void;
   onFilteredCountChange?: (count: number) => void;
   onTransactionMutated?: () => void;
@@ -4054,9 +4166,10 @@ export function ValuationTable({
   className,
   embedded,
 onFilteredCountChange,
-  onOpenTransaction,
-  filterValues,
-  onTransactionMutated,
+onOpenTransaction,
+filterValues,
+taqeemFilter = null,
+onTransactionMutated,
   onOpenAttachments: externalOpenAttachments,
   onOpenNotes: externalOpenNotes,
   onOpenImages: externalOpenImages,
@@ -4133,6 +4246,53 @@ onFilteredCountChange,
       );
     },
     [],
+  );
+
+  // id → display name, for both company and freelance inspectors
+  const [inspectorNameMap, setInspectorNameMap] = useState<
+    Record<string, string>
+  >({});
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetch(apiUrl("/company/users"), { credentials: "include" })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []),
+      fetch(apiUrl("/transactions/freelance-inspectors"), {
+        credentials: "include",
+      })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []),
+    ]).then(([companyData, freelanceData]) => {
+      if (cancelled) return;
+      const map: Record<string, string> = {};
+      const users: Array<{ id: string; username: string }> = Array.isArray(
+        companyData,
+      )
+        ? companyData
+        : (companyData?.users ?? []);
+      users.forEach((u) => {
+        map[u.id] = u.username;
+      });
+      (Array.isArray(freelanceData) ? freelanceData : []).forEach(
+        (f: { id: string; name: string }) => {
+          map[f.id] = f.name;
+        },
+      );
+      setInspectorNameMap(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const resolveInspectorNames = useCallback(
+    (row: ValuationRow): string[] => {
+      const ids = (row.rawData?.assignedInspectorIds as string[]) ?? [];
+      return ids.map((id) => inspectorNameMap[id]).filter(Boolean);
+    },
+    [inspectorNameMap],
   );
 
   const fetchTransactions = useCallback(() => {
@@ -4213,10 +4373,13 @@ onFilteredCountChange,
   }, []);
 
 
-  const filteredRows = useMemo(
-    () => applyFilters(rows, filterValues),
-    [rows, filterValues],
-  );
+  const filteredRows = useMemo(() => {
+    const base = applyFilters(rows, filterValues);
+    if (!taqeemFilter) return base;
+    return base.filter(
+      (r) => getTaqeemState(r.rawData ?? {}) === taqeemFilter,
+    );
+  }, [rows, filterValues, taqeemFilter]);
 
   // Report the filtered count up to the parent, if it wants it
   useEffect(() => {
@@ -4226,7 +4389,7 @@ onFilteredCountChange,
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [filterValues]);
+  }, [filterValues, taqeemFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const paginatedData = useMemo(
@@ -4418,6 +4581,8 @@ onFilteredCountChange,
                   <ValuationTableRow
                     key={row.id}
                     row={row}
+                    isRtl={isArabic}
+                    inspectorNames={resolveInspectorNames(row)}
                     isSelected={selected.has(row.id)}
                     onToggleSelect={() => toggleSelect(row.id)}
                     onOpen={(id) => onOpenTransaction?.(id)}

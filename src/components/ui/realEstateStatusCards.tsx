@@ -383,6 +383,9 @@ type ValuationStatusPairBoardProps = {
   counts?: CountMap;
   activeStatus?: string | null;
   onStatusClick?: (status: string | null) => void;
+  activeTaqeem?: string | null;
+  onTaqeemClick?: (status: string | null) => void;
+  taqeemCounts?: CountMap;
   className?: string;
 };
 
@@ -417,6 +420,9 @@ export function ValuationStatusPairBoard({
   counts = {},
   activeStatus,
   onStatusClick,
+  activeTaqeem = null,
+  onTaqeemClick,
+  taqeemCounts = {},
   className,
 }: ValuationStatusPairBoardProps) {
   const langContext = useContext(LanguageContext);
@@ -425,7 +431,6 @@ export function ValuationStatusPairBoard({
 
   const total = Object.values(counts).reduce<number>((sum, n) => sum + (n ?? 0), 0);
 
-  const [activeTaqeem, setActiveTaqeem] = useState<string | null>(null);
 
   const handleClick = (key: string) => {
     if (!onStatusClick) return;
@@ -541,7 +546,7 @@ export function ValuationStatusPairBoard({
               key={s.key}
               type="button"
               onClick={() =>
-                setActiveTaqeem((prev) => (prev === s.key ? null : s.key))
+                onTaqeemClick?.(activeTaqeem === s.key ? null : s.key)
               }
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-bold text-slate-700 transition-colors",
@@ -558,6 +563,14 @@ export function ValuationStatusPairBoard({
                 style={{ backgroundColor: activeTaqeem === s.key ? "#fff" : s.color }}
               />
               {s.label[language]}
+              <span
+                className={cn(
+                  "rounded-full px-1.5 text-xs tabular-nums",
+                  activeTaqeem === s.key ? "bg-white/25" : "bg-slate-200/70",
+                )}
+              >
+                {taqeemCounts[s.key] ?? 0}
+              </span>
             </button>
           ))}
         </div>

@@ -12,7 +12,9 @@ import { ValuationTable } from "@/components/ui/valuation-table";
 import { LanguageContext } from "@/components/layout-provider";
 import type { RealEstateSearchValues } from "@/components/ui/real-estate-search";
 
-import type { ApiTransaction } from "@/components/ui/valuation-table";
+import type { ApiTransaction, TaqeemFilter } from "@/components/ui/valuation-table";
+import { getTaqeemState } from "@/components/ui/valuation-table";
+
 import {
   AttachmentsModal,
   ImagesModal,
@@ -76,6 +78,8 @@ const RealEstateValuationSection = () => {
   // Active status card filter (null = show all)
   const [activeStatusCard, setActiveStatusCard] = useState<string | null>(null);
   const [filteredCount, setFilteredCount] = useState(0);
+  const [taqeemFilter, setTaqeemFilter] = useState<TaqeemFilter>(null);
+  const [taqeemCounts, setTaqeemCounts] = useState<Record<string, number>>({});
 
   const handleSearch = useCallback((values: RealEstateSearchValues) => {
     setSearchValues(values);
@@ -150,6 +154,13 @@ const RealEstateValuationSection = () => {
           ? data
           : (data.data ?? data.transactions ?? data.items ?? []);
         setStatusCounts(deriveStatusCounts(arr));
+        console.log("reportId sample:", arr.map((x: any) => ({ id: x.id, reportId: x.reportId })));
+        const tc: Record<string, number> = {};
+        for (const tx of arr) {
+          const k = getTaqeemState(tx);
+          tc[k] = (tc[k] ?? 0) + 1;
+        }
+        setTaqeemCounts(tc);
       })
       .catch(() => {});
   }, []);
@@ -331,6 +342,9 @@ const RealEstateValuationSection = () => {
             counts={statusCounts}
             activeStatus={activeStatusCard}
             onStatusClick={handleStatusCardClick}
+            activeTaqeem={taqeemFilter}
+            onTaqeemClick={(k) => setTaqeemFilter(k as TaqeemFilter)}
+            taqeemCounts={taqeemCounts}
             className="mb-4 w-full"
           />
 
@@ -342,6 +356,7 @@ const RealEstateValuationSection = () => {
               onFilteredCountChange={setFilteredCount}
               onOpenTransaction={can("valuation.access") ? goEvaluation : undefined}
               filterValues={mergedFilterValues}
+              taqeemFilter={taqeemFilter}
               onOpenAttachments={can("property_media.access") ? openAttachments : undefined}
               onOpenNotes={can("transactions.access") ? openNotes : undefined}
               onOpenImages={can("property_media.access") ? openImages : undefined}

@@ -19,6 +19,7 @@ import {
 } from "./ReplacementCostSection";
 import dynamic from "next/dynamic";
 import { useProductPermissions } from "@/hooks/use-product-permissions";
+import { AssignInspectorsModal } from "./valuation-table";
 
 // ─── Lucide Icons ─────────────────────────────────────────────────────────────
 import {
@@ -56,6 +57,7 @@ import {
   Users,
   Building2,
   Scale,
+  UserPlus,
   Copy,
 } from "lucide-react";
 
@@ -95,6 +97,7 @@ const T = {
   ar: {
     loading: "جاري تحميل بيانات المعاملة...",
     errorPrefix: "خطأ في تحميل البيانات:",
+        btnAssignInspectors: "تعيين المعاينين",
     noId: "لم يتم تحديد معرف المعاملة",
     back: "العودة",
     saving: "جاري الحفظ...",
@@ -310,6 +313,7 @@ const T = {
     errorPrefix: "Error loading data:",
     noId: "No transaction ID specified",
     back: "Back",
+        btnAssignInspectors: "Assign Inspectors",
     saving: "Saving...",
     save: "Save to Database",
     download: "Download",
@@ -2257,6 +2261,7 @@ export function TransactionEvaluationPage({
 
   // ── Map picker state for Map Location section ──────────────────────────────
   const [showMapPicker, setShowMapPicker] = useState(false);
+    const [showInspectorsModal, setShowInspectorsModal] = useState(false);
   const [showCopyModal, setShowCopyModal] = useState(false);
     const [copyList, setCopyList] = useState<any[]>([]);
     const [copyLoading, setCopyLoading] = useState(false);
@@ -3321,7 +3326,8 @@ export function TransactionEvaluationPage({
           {can("property_media.access") ? <ActionButton icon={<Image size={14} />} label={t.btnImages} accent="#7c3aed" onClick={() => onOpenImages?.(transactionId, requester)} /> : null}
           {can("property_media.access") ? <ActionButton icon={<Paperclip size={14} />} label={t.btnAttachments} accent="#0891b2" onClick={() => onOpenAttachments?.(transactionId, requester)} /> : null}
           {can("valuation.edit") ? <ActionButton icon={<Pencil size={14} />} label={t.btnEdit} accent="#d97706" onClick={() => onOpenEdit?.(transactionId, requester)} /> : null}
-          {canEditValuation ? <ActionButton icon={<Map size={14} />} label={t.btnNearComps} /> : null}
+                    {can("transactions.assign") ? <ActionButton icon={<UserPlus size={14} />} label={t.btnAssignInspectors} accent="#4f46e5" onClick={() => setShowInspectorsModal(true)} /> : null}
+            {canEditValuation ? <ActionButton icon={<Map size={14} />} label={t.btnNearComps} /> : null}
           {canEditValuation ? <ActionButton icon={<Pin size={14} />} label={t.btnCopyComps} /> : null}
           {can("reports.access") ? <ActionButton
             icon={<Printer size={14} />}
@@ -7814,8 +7820,25 @@ export function TransactionEvaluationPage({
                     )}
                   </div>
                 </div>
-              </div>
-            )}
+        </div>
+
+      )}
+      {can("transactions.assign") && showInspectorsModal && (
+        <AssignInspectorsModal
+          transactionId={transactionId}
+          currentInspectorIds={
+            (tx?.assignedInspectorIds as string[]) ?? []
+          }
+          onClose={() => setShowInspectorsModal(false)}
+          onSaved={(ids) => {
+            setTx((prev: any) => ({ ...prev, assignedInspectorIds: ids }));
+            setShowInspectorsModal(false);
+            onStatusSaved?.(); // refresh the parent list
+          }}
+          t={t as any}
+          isRtl={isRtl}
+        />
+      )}
       <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
     </div>
   );
