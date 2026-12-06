@@ -24,6 +24,8 @@ export interface MvPptxTemplatePanelProps {
   displayNumber?: number | null;
   reportData: MvProjectReportData;
   assetImageSources: MvWordTemplateImageSource[];
+  valuationImageSources?: MvWordTemplateImageSource[];
+  onReportDataPatch: (patch: Partial<MvProjectReportData>) => void;
   onBeforeMerge?: () => Promise<void>;
   /**
    * Read from the company settings endpoint. `unknown` deliberately leaves
@@ -47,7 +49,10 @@ function safePptxDownloadName(projectName: string): string {
 export function MvPptxTemplatePanel({
   projectId,
   projectName,
+  reportData,
   assetImageSources,
+  valuationImageSources = [],
+  onReportDataPatch,
   onBeforeMerge,
   templateAvailability = "unknown",
   companyTemplateFileName,
@@ -59,12 +64,27 @@ export function MvPptxTemplatePanel({
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [stage, setStage] = useState("");
+  const [valuationImagesPerSlide, setValuationImagesPerSlide] = useState(() => {
+    const value = Math.trunc(Number(reportData.pptxValuationImagesPerSlide));
+    return Number.isFinite(value) ? Math.max(0, Math.min(6, value)) : 0;
+  });
   const mergeStartedAtRef = useRef<number | null>(null);
   const templateMissing = templateAvailability === "missing";
   const savedTemplateName =
     templateAvailability === "available" && companyTemplateFileName?.trim()
       ? companyTemplateFileName.trim()
       : t("report.pptxTemplate.companyTemplate");
+
+  useEffect(() => {
+    const value = Math.trunc(Number(reportData.pptxValuationImagesPerSlide));
+    setValuationImagesPerSlide(Number.isFinite(value) ? Math.max(0, Math.min(6, value)) : 0);
+  }, [reportData.pptxValuationImagesPerSlide]);
+
+  const updateValuationImagesPerSlide = useCallback((value: number) => {
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(6, Math.trunc(value))) : 0;
+    setValuationImagesPerSlide(next);
+    onReportDataPatch({ pptxValuationImagesPerSlide: next });
+  }, [onReportDataPatch]);
 
   // The server fetches and normalizes the original files. Move the progress bar
   // while it does that work, so a large image set does not look stalled.
@@ -104,6 +124,7 @@ export function MvPptxTemplatePanel({
         // administration intentionally lives in the templates dashboard, not
         // in this download dialog.
         useStoredProjectState: true,
+        imageLayout: { valuationImagesPerSlide },
       });
       setProgress(90);
       setStage(t("report.pptxTemplate.downloading"));
@@ -161,6 +182,7 @@ export function MvPptxTemplatePanel({
     templateMissing,
     t,
     toast,
+    valuationImagesPerSlide,
   ]);
 
   const busy = disabled || generating || templateMissing;
@@ -230,6 +252,32 @@ export function MvPptxTemplatePanel({
               </span>
             </div>
           </div> : null}
+
+          {!templateMissing && valuationImageSources.length > 0 ? (
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+              <span className="min-w-0">
+                <span className="block text-[10px] font-black text-slate-800">
+                  {t("report.pptxTemplate.valuationPerSlideLabel")}
+                </span>
+                <span className="mt-0.5 block text-[9px] font-semibold text-slate-500">
+                  {t("report.pptxTemplate.valuationPerSlideHint")}
+                </span>
+              </span>
+              <select
+                value={valuationImagesPerSlide}
+                disabled={busy}
+                onChange={(event) => updateValuationImagesPerSlide(Number(event.target.value))}
+                className="h-9 min-w-[9rem] rounded-lg border border-slate-200 bg-white px-2 text-xs font-black text-slate-900 outline-none focus:border-orange-300 focus:ring-2 focus:ring-orange-100 disabled:opacity-60"
+              >
+                <option value={0}>{t("report.pptxTemplate.valuationPerSlideAuto")}</option>
+                {[1, 2, 3, 4, 5, 6].map((count) => (
+                  <option key={count} value={count}>
+                    {t("report.pptxTemplate.valuationPerSlideCount", { count: String(count) })}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
 
           {progress != null ? (
             <div className="rounded-xl border border-orange-100 bg-orange-50/70 px-3 py-2.5">

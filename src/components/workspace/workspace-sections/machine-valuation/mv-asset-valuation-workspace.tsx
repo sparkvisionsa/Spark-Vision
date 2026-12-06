@@ -16,9 +16,12 @@ import { ASSET_VALUATION_MARKUP } from "./asset-valuation/asset-valuation-markup
 import { ASSET_VALUATION_CSS } from "./asset-valuation/asset-valuation-styles";
 import {
   mountAssetValuation,
+  type AssetReportSource,
   type AssetValuationHost,
   type AssetValuationHostAsset,
 } from "./asset-valuation/asset-valuation-engine";
+import MvAssetReportImageDialog from "./mv-asset-report-image-dialog";
+import { removeReportImagesOfIncompleteAsset } from "./mv-asset-report-image-publish";
 import {
   NO_FOLDER,
   createAssetValuationApi,
@@ -58,6 +61,12 @@ interface AssetValuationData {
   template: ValuationSettingsRecord | null;
   /** مشروع بلا إعدادات بعد: يبدأ بإعدادات المستخدم الافتراضية. */
   seeded: boolean;
+}
+
+/** «✓ التقييم مكتمل» في قيمة ‎valuation‎ المرسلة للحفظ. */
+function isValuationDone(valuation: unknown): boolean {
+  const x = (valuation as { x?: { val?: { done?: unknown } } } | null | undefined)?.x;
+  return x?.val?.done === true;
 }
 
 function ensureFontLoaded() {
@@ -131,7 +140,13 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   const tr = useMemo(() => createAvTranslator(lang), [lang]);
   const vocab = useMemo(() => createAvVocab(lang, tr), [lang, tr]);
   const pageHtml = useMemo(
-    () => `<style>${avStyles(ASSET_VALUATION_CSS, lang, tr)}</style>${avMarkup(ASSET_VALUATION_MARKUP, lang, tr)}`,
+    () => {
+      const markup = ASSET_VALUATION_MARKUP.replace(
+        'title="صورة لجداول التقييم تُضاف إلى «حسابات القيمة» في التقرير النهائي"',
+        'title="إعداد وإضافة جداول التقييم إلى التقرير النهائي"',
+      ).replace("صورة للتقرير</button>", "جداول التقييم للتقرير</button>");
+      return `<style>${avStyles(ASSET_VALUATION_CSS, lang, tr)}</style>${avMarkup(markup, lang, tr)}`;
+    },
     [lang, tr],
   );
   const trRef = useRef(tr);
@@ -152,6 +167,9 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   dataRef.current = data;
+  /** «صورة للتقرير»: مصدر بيانات الأصول من الصفحة المركّبة حاليًا. */
+  const reportSourceRef = useRef<AssetReportSource | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
     ensureFontLoaded();
@@ -242,7 +260,16 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       settings: vocab.toEn(data.settings),
       folders: data.folders.map(cityOf),
       assets: data.assets.map(assetToPage),
-      saveAsset: (id, body) => hostApi.saveAsset(id, bodyToStore(body)),
+      saveAsset: async (id, body) => {
+        const result = await hostApi.saveAsset(id, bodyToStore(body));
+        // أصل حُفظ «غير مكتمل»: لا تبقى له صورة حسابات قيمة في التقرير
+        if ("valuation" in body && !isValuationDone(body.valuation)) {
+          void removeReportImagesOfIncompleteAsset(projectId, id, tr("تقييم الأصول")).catch((cleanupError) =>
+            console.warn("asset report image cleanup failed", cleanupError),
+          );
+        }
+        return result;
+      },
       saveSettings: (settings) => hostApi.saveSettings(vocab.toAr(settings)),
       createAsset: async (name, folder) => assetToPage(await hostApi.createAsset(name, folder)),
       expanded: expandedRef.current,
@@ -269,6 +296,10 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
         return record;
       },
       openSettings: () => navigateRef.current("/machine-valuation/settings/valuation/lists"),
+      reportSource: (source) => {
+        reportSourceRef.current = source;
+      },
+      openReportImage: () => setReportOpen(true),
     };
     let destroy: (() => void) | null = null;
     try {
@@ -279,6 +310,8 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       setEngineError(mountError instanceof Error ? mountError.message : String(mountError));
     }
     return () => {
+      reportSourceRef.current = null;
+      setReportOpen(false);
       destroy?.();
       shadow.innerHTML = "";
     };
@@ -343,6 +376,18 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
         ) : null}
         <div ref={hostRef} className={hasAssets ? "h-full w-full" : "hidden"} />
       </main>
+      <MvAssetReportImageDialog
+        open={reportOpen && reportSourceRef.current != null}
+        onClose={() => setReportOpen(false)}
+        projectId={projectId}
+        source={reportSourceRef.current}
+        loadDetail={hostApi.loadDetail}
+        lang={lang}
+        onOpenReport={() => {
+          setReportOpen(false);
+          navigate(mvSimpleReportStepHref(projectId, "final-report"));
+        }}
+      />
     </MvWorkflowPageFrame>
   );
 }

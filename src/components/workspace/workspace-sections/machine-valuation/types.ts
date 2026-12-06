@@ -442,8 +442,12 @@ export interface MvProjectReportData {
   clientDocumentsImagesPerRow?: 1 | 2 | 3;
   /** عدد صور الأصول في الصف عند دمج قالب Word. */
   wordAssetImagesPerRow?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** 0 = automatic by rendered height; otherwise the maximum valuation images on a Word page. */
+  wordValuationImagesPerPage?: number;
   /** عدد صور الأصول في صف شريحة PowerPoint. */
   pptxAssetImagesPerRow?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** 0 = automatic by rendered height; otherwise the maximum valuation images on a slide. */
+  pptxValuationImagesPerSlide?: number;
   /** عدد صور مرفقات العميل في صف شريحة PowerPoint. */
   pptxClientImagesPerRow?: 1 | 2 | 3 | 4 | 5 | 6;
   /** جودة إعادة ترميز الصور داخل تقرير Word كنسبة مئوية. */

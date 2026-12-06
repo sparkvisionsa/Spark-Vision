@@ -90,6 +90,7 @@ import {
   type MvValuationAccountingStore,
 } from "./mv-valuation-accounting-store";
 import { uploadProjectFileAndReturnId } from "./mv-project-gridfs-upload";
+import { isAssetReportSourceId } from "./mv-asset-report-image-publish";
 import { writeReportSlice, type MvValuationReportSlice } from "./mv-valuation-report-slice";
 import type { MvProject, MvProjectReportData } from "./types"
 import { mvErrorMessage, mvFetchJson } from "./mv-api-client";
@@ -4320,7 +4321,7 @@ export default function MvValuationAccountingWorkspace({
                                 </p>
                                 <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-bold text-slate-500">
                                   <span>{MV_VALUATION_ACCOUNTING_FILE_KIND_LABEL[source.kind]}</span>
-                                  <span>{formatBytes(source.sizeBytes)}</span>
+                                  {isAssetReportSourceId(source.id) ? <span>من «تقييم الأصول»</span> : <span>{formatBytes(source.sizeBytes)}</span>}
                                   <span>{sourceImages.length} صورة</span>
                                   {source.kind === "excel" ? (
                                     <span>{normalizeExcelRowsPerImage(source.excelRowsPerImage)} صف/صورة</span>
@@ -4329,7 +4330,7 @@ export default function MvValuationAccountingWorkspace({
                               </div>
                             </div>
                             <div className="flex flex-wrap justify-end gap-2">
-                              {canEdit ? <Button
+                              {canEdit && !isAssetReportSourceId(source.id) ? <Button
                                 type="button"
                                 size="sm"
                                 variant={source.kind === "excel" ? "outline" : "secondary"}

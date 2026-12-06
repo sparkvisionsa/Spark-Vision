@@ -21,6 +21,15 @@ export const AV_EN_PHRASES: ReadonlyArray<readonly [string, string]> = [
 
 /** Arabic text run → English. */
 export const AV_EN_RUNS: Readonly<Record<string, string>> = {
+  // «صورة للتقرير»
+  "صورة للتقرير": "Report image",
+  "التقييم في التقرير النهائي": "Valuation in the final report",
+  "جداول التقييم للتقرير": "Valuation tables for report",
+  "إعداد جداول التقييم للتقرير": "Prepare valuation tables for report",
+  "إعداد وإضافة جداول التقييم إلى التقرير النهائي": "Prepare and add valuation tables to the final report",
+  "صورة لجداول التقييم تُضاف إلى": "An image of the valuation tables added to",
+  "حسابات القيمة": "Value calculations",
+  "في التقرير النهائي": "in the final report",
   "الإنشاء والإضافة": "Create and add",
   "اللوحة": "Plate",
   "ستظهر هنا البيانات المقروءة من صورة لوحة البيانات": "Data read from the nameplate photo will appear here",
@@ -194,8 +203,6 @@ export const AV_EN_RUNS: Readonly<Record<string, string>> = {
   "اضغط لإرجاعه غير مكتمل": "Click to mark it incomplete again",
   "اضغط لتحديده مكتملًا": "Click to mark it complete",
   "التقييم غير مكتمل": "Valuation incomplete",
-  "اعتماد هذا الأسلوب للقيمة النهائية": "Use this approach for the final value",
-  "الأسلوب المعتمد للقيمة النهائية": "Approach used for the final value",
   "أدخل القيمة لحساب النتيجة": "Enter the value to calculate the result",
   "المجلد": "Folder",
   "استخدام المتوسط": "Use the average",
@@ -427,8 +434,6 @@ export const AV_EN_RUNS: Readonly<Record<string, string>> = {
   "الإهلاك المحسوب من الأعمار": "Depreciation calculated from the ages",
   "٪، والمُدخل يدويًا يُستخدم بدلًا منه": "%; the manual entry is used instead",
   "أدخل تكلفة الإحلال لحساب النتيجة": "Enter the replacement cost to calculate the result",
-  "اعتُمد أسلوب التكلفة لهذا الأصل": "Cost approach adopted for this asset",
-  "اعتُمد أسلوب السوق لهذا الأصل": "Market approach adopted for this asset",
   "أصل مقيّم": "assets valued",
   "تكلفة": "cost",
   "سوق": "market",

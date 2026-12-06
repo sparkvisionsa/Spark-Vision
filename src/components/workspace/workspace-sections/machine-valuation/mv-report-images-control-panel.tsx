@@ -236,9 +236,11 @@ export function MvReportImagesControlPanel({
   onAssetPreview,
   onManageAssetImages,
   valuationImages,
+  valuationImagesPerPage,
   valuationOrder,
   onValuationReorder,
   onValuationWidthChange,
+  onValuationImagesPerPageChange,
 }: {
   projectId: string;
   activeTab?: "assets" | "valuation";
@@ -273,9 +275,11 @@ export function MvReportImagesControlPanel({
   onAssetPreview: () => void;
   onManageAssetImages?: () => void;
   valuationImages: MvValuationAccountingImage[];
+  valuationImagesPerPage: number;
   valuationOrder: string[];
   onValuationReorder: (next: string[]) => void;
   onValuationWidthChange: (imageId: string, width: number) => void;
+  onValuationImagesPerPageChange: (count: number) => void;
 }) {
   const { t, dir } = useMvI18n();
   const [localTab, setLocalTab] = useState<"assets" | "valuation">("assets");
@@ -529,29 +533,48 @@ export function MvReportImagesControlPanel({
               );
             })
           )
-        ) : valuationOrder.length === 0 ? (
-          <p className="py-3 text-center text-[10px] font-bold text-slate-500">
-            {t("report.imagesPanel.noValuationImages")}
-          </p>
         ) : (
-          valuationOrder.map((id) => {
-            const image = valuationById.get(id);
-            if (!image) return null;
-            const src = resolveValuationAccountingImageSrc(projectId, image) || undefined;
-            return (
-              <DraggableRow
-                key={id}
-                id={id}
-                label={image.name}
-                thumbSrc={src}
-                widthPercent={image.displayWidthPercent ?? 88}
-                widthLabel={t("report.imagesPanel.imageWidthLabel")}
-                onWidthChange={(w) => onValuationWidthChange(id, w)}
-                onReorder={handleValuationReorder}
-                sliderDir={dir}
-              />
-            );
-          })
+          <div className="grid gap-1.5">
+            <label className="flex items-center justify-between gap-2 rounded-md border border-sky-100 bg-sky-50/60 px-2 py-2">
+              <span className="min-w-0 text-[9.5px] font-black text-sky-950">
+                {dir === "rtl" ? "صور حسابات القيمة في الصفحة" : "Valuation images per page"}
+              </span>
+              <select
+                value={valuationImagesPerPage}
+                onChange={(event) => onValuationImagesPerPageChange(Math.max(0, Math.min(8, Number(event.target.value))))}
+                className="h-7 min-w-[8.5rem] rounded-md border border-sky-200 bg-white px-2 text-[10px] font-black text-sky-950 outline-none focus:border-sky-400"
+              >
+                <option value={0}>{dir === "rtl" ? "تلقائي حسب الارتفاع" : "Automatic by height"}</option>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                  <option key={count} value={count}>
+                    {dir === "rtl" ? `بحد أقصى ${count}` : `Up to ${count}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {valuationOrder.length === 0 ? (
+              <p className="py-3 text-center text-[10px] font-bold text-slate-500">
+                {t("report.imagesPanel.noValuationImages")}
+              </p>
+            ) : valuationOrder.map((id) => {
+              const image = valuationById.get(id);
+              if (!image) return null;
+              const src = resolveValuationAccountingImageSrc(projectId, image) || undefined;
+              return (
+                <DraggableRow
+                  key={id}
+                  id={id}
+                  label={image.name}
+                  thumbSrc={src}
+                  widthPercent={image.displayWidthPercent ?? 88}
+                  widthLabel={t("report.imagesPanel.imageWidthLabel")}
+                  onWidthChange={(w) => onValuationWidthChange(id, w)}
+                  onReorder={handleValuationReorder}
+                  sliderDir={dir}
+                />
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

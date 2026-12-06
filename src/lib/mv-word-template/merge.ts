@@ -38,6 +38,7 @@ export async function mergeWordReportTemplateSmart(params: {
   imageLayout?: {
     imagesPerRow: number;
     imagesPerPage: number;
+    valuationImagesPerPage?: number;
     clientImagesPerRow?: number;
     clientImagesPerPage?: number;
     imageQuality?: number;

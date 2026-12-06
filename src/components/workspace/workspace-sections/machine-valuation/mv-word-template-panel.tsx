@@ -35,8 +35,13 @@ export type MvWordTemplateImageSource = {
 
 export type MvClientDocumentsImagesPerRow = 1 | 2 | 3;
 
-/** صور حسابات القيمة في Word: صورة واحدة ثابتة في الصف/الصفحة. */
+/** صور حسابات القيمة في Word: صورة واحدة في الصف، وعدد الصفوف يُحسب من الارتفاع. */
 const VALUATION_IMAGES_PER_ROW = 1;
+
+function normalizeValuationImagesPerPage(value: unknown): number {
+  const parsed = Math.trunc(Number(value));
+  return Number.isFinite(parsed) ? Math.max(0, Math.min(8, parsed)) : 0;
+}
 
 export interface MvWordTemplatePanelProps {
   projectId: string;
@@ -196,6 +201,9 @@ export function MvWordTemplatePanel({
   const [wordImageQuality, setWordImageQuality] = useState(() =>
     normalizeMvWordImageQuality(reportData.wordImageQuality),
   );
+  const [valuationImagesPerPage, setValuationImagesPerPage] = useState(() =>
+    normalizeValuationImagesPerPage(reportData.wordValuationImagesPerPage),
+  );
   const [clientImagesPerRow, setClientImagesPerRow] = useState<MvClientDocumentsImagesPerRow>(() =>
     normalizeMvWordClientImagesPerRow(reportData.clientDocumentsImagesPerRow),
   );
@@ -216,6 +224,9 @@ export function MvWordTemplatePanel({
       normalizeMvWordAssetImagesPerRow(reportData.wordAssetImagesPerRow),
     );
     setWordImageQuality(normalizeMvWordImageQuality(reportData.wordImageQuality));
+    setValuationImagesPerPage(
+      normalizeValuationImagesPerPage(reportData.wordValuationImagesPerPage),
+    );
     setClientImagesPerRow(
       normalizeMvWordClientImagesPerRow(reportData.clientDocumentsImagesPerRow),
     );
@@ -223,6 +234,7 @@ export function MvWordTemplatePanel({
     reportData.clientDocumentsImagesPerRow,
     reportData.wordAssetImagesPerRow,
     reportData.wordImageQuality,
+    reportData.wordValuationImagesPerPage,
   ]);
 
   /** أثناء انتظار الخادم (مرحلة ~46%) حرّك الشريط ببطء حتى لا يبدو متجمّداً مع مئات الصور. */
@@ -271,10 +283,20 @@ export function MvWordTemplatePanel({
     [onReportDataPatch],
   );
 
+  const updateValuationImagesPerPage = useCallback(
+    (value: number) => {
+      const next = normalizeValuationImagesPerPage(value);
+      setValuationImagesPerPage(next);
+      onReportDataPatch({ wordValuationImagesPerPage: next });
+    },
+    [onReportDataPatch],
+  );
+
   const imageLayout = useMemo(
     () => ({
       imagesPerRow: assetImagesPerRow,
       imagesPerPage: assetImagesPerPage,
+      valuationImagesPerPage,
       clientImagesPerRow,
       clientImagesPerPage,
       imageQuality: wordImageQuality,
@@ -284,6 +306,7 @@ export function MvWordTemplatePanel({
       assetImagesPerRow,
       clientImagesPerPage,
       clientImagesPerRow,
+      valuationImagesPerPage,
       wordImageQuality,
     ],
   );
@@ -487,6 +510,24 @@ export function MvWordTemplatePanel({
                 perRow={VALUATION_IMAGES_PER_ROW}
                 hint={t("report.wordTemplate.valuationFixedPerRowHint")}
               />
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
+                <span className="min-w-0 text-[10px] font-black text-slate-700">
+                  {t("report.wordTemplate.valuationPerPageLabel")}
+                </span>
+                <select
+                  value={valuationImagesPerPage}
+                  disabled={busy}
+                  onChange={(event) => updateValuationImagesPerPage(Number(event.target.value))}
+                  className="h-9 min-w-[9rem] rounded-lg border border-slate-200 bg-white px-2 text-xs font-black text-slate-900 outline-none focus:border-sky-300 focus:ring-2 focus:ring-sky-100 disabled:opacity-60"
+                >
+                  <option value={0}>{t("report.wordTemplate.valuationPerPageAuto")}</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                    <option key={count} value={count}>
+                      {t("report.wordTemplate.valuationPerPageCount", { count: String(count) })}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <ImageStatRow
                 label={t("report.wordTemplate.clientImagesLabel")}
                 count={clientImageSources.length}

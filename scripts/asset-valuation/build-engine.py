@@ -484,6 +484,10 @@ TPL_JS = r'''
 '''
 rep("// ---- الشريط الثابت: تمديد الصفحة + حفظ + حفظ والتالي ----", TPL_JS.strip("\n") + "\n// ---- الشريط الثابت: تمديد الصفحة + حفظ + حفظ والتالي ----")
 
+# «صورة للتقرير»: بيانات الأصول وحساباتها لصورة «حسابات القيمة» في التقرير النهائي (report_image_patch.py)
+from report_image_patch import patch_engine as _rpt_engine
+s = _rpt_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')
@@ -496,6 +500,24 @@ s = s.replace("document.querySelectorAll(", "SR.querySelectorAll(")
 s = s.replace("document.querySelector(", "SR.querySelector(")
 s = s.replace("document.activeElement", "SR.activeElement")
 s = re.sub(r'(?<![.\w])addEventListener\("resize",', 'on(window,"resize",', s)
+
+# أزرار «اعتماد هذا الأسلوب للقيمة النهائية» أزيلت من الواجهة: لا يبقى
+# معالج خفي ولا تمييز يوحي بأن السوق أو التكلفة إلزاميًا هو الأسلوب الوحيد.
+s, removed_adopt_handlers = re.subn(
+    r'\n\s*SR\.querySelectorAll\("\.adopt"\)\.forEach\(b=>.*?\);',
+    '',
+    s,
+)
+if removed_adopt_handlers != 2:
+    raise SystemExit(f"expected 2 approach-adoption handlers, found {removed_adopt_handlers}")
+# نقطة التبويب الخضراء كانت تعرض الأسلوب القديم المخزن على أنه «المعتمد».
+s, removed_adopt_tab_state = re.subn(
+    r'\n\s*const m=methodOf\(x\);\["market","cost"\]\.forEach\(k=>\{\$\(k==="market"\?"tMkt":"tCst"\)\.classList\.toggle\("adopted",m===k\)\}\);',
+    '',
+    s,
+)
+if removed_adopt_tab_state != 1:
+    raise SystemExit(f"expected 1 adopted-tab state, found {removed_adopt_tab_state}")
 
 leftover = [m.group(0) for m in re.finditer(r'(?<![.\w])addEventListener\("[a-z]+"', s)]
 if leftover:
