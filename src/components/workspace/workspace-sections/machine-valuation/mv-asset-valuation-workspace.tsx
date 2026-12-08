@@ -10,15 +10,19 @@ import { MvWorkflowPageFrame } from "./mv-workflow-page-frame";
 import { MvEmptyState, MvErrorState, MvPageLoading } from "./mv-ui";
 import { useMvI18n } from "./mv-i18n";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
+import { useMvLiveRefresh } from "./mv-realtime";
 import { buildPhotosRootAssetEntries } from "./mv-pic-asset-progressive-load";
 import type { MvProject, MvSubProject } from "./types";
 import { ASSET_VALUATION_MARKUP } from "./asset-valuation/asset-valuation-markup";
 import { ASSET_VALUATION_CSS } from "./asset-valuation/asset-valuation-styles";
 import {
   mountAssetValuation,
+  type AssetReportSource,
   type AssetValuationHost,
   type AssetValuationHostAsset,
 } from "./asset-valuation/asset-valuation-engine";
+import MvAssetReportImageDialog from "./mv-asset-report-image-dialog";
+import { removeReportImagesOfIncompleteAsset } from "./mv-asset-report-image-publish";
 import {
   NO_FOLDER,
   createAssetValuationApi,
@@ -58,6 +62,12 @@ interface AssetValuationData {
   template: ValuationSettingsRecord | null;
   /** مشروع بلا إعدادات بعد: يبدأ بإعدادات المستخدم الافتراضية. */
   seeded: boolean;
+}
+
+/** «✓ التقييم مكتمل» في قيمة ‎valuation‎ المرسلة للحفظ. */
+function isValuationDone(valuation: unknown): boolean {
+  const x = (valuation as { x?: { val?: { done?: unknown } } } | null | undefined)?.x;
+  return x?.val?.done === true;
 }
 
 function ensureFontLoaded() {
@@ -131,7 +141,13 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   const tr = useMemo(() => createAvTranslator(lang), [lang]);
   const vocab = useMemo(() => createAvVocab(lang, tr), [lang, tr]);
   const pageHtml = useMemo(
-    () => `<style>${avStyles(ASSET_VALUATION_CSS, lang, tr)}</style>${avMarkup(ASSET_VALUATION_MARKUP, lang, tr)}`,
+    () => {
+      const markup = ASSET_VALUATION_MARKUP.replace(
+        'title="صورة لجداول التقييم تُضاف إلى «حسابات القيمة» في التقرير النهائي"',
+        'title="إعداد وإضافة جداول التقييم إلى التقرير النهائي"',
+      ).replace("صورة للتقرير</button>", "جداول التقييم للتقرير</button>");
+      return `<style>${avStyles(ASSET_VALUATION_CSS, lang, tr)}</style>${avMarkup(markup, lang, tr)}`;
+    },
     [lang, tr],
   );
   const trRef = useRef(tr);
@@ -144,6 +160,8 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   const [error, setError] = useState<string | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [pendingWrites, setPendingWrites] = useState(0);
+  const [hasLocalDraft, setHasLocalDraft] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const expandedRef = useRef(false);
   const dataRef = useRef<AssetValuationData | null>(null);
@@ -152,37 +170,78 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   dataRef.current = data;
+  /** «صورة للتقرير»: مصدر بيانات الأصول من الصفحة المركّبة حاليًا. */
+  const reportSourceRef = useRef<AssetReportSource | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
     ensureFontLoaded();
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    void (async () => {
+  const load = useCallback(
+    async ({ background = false, signal }: { background?: boolean; signal?: AbortSignal } = {}) => {
+      if (!background) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         // إعدادات التقييم الافتراضية لا توقف فتح الصفحة إن تعذّر جلبها
         const templateRequest = fetchValuationSettings().catch(() => null);
         const response = await fetch(
           `/api/mv/projects/${encodeURIComponent(projectId)}?picAssetMode=summary`,
-          { credentials: "include", cache: "no-store", signal: controller.signal },
+          { credentials: "include", cache: "no-store", signal },
         );
         if (!response.ok) throw new Error(await readResponseError(response));
         const payload = (await response.json()) as { project?: MvProject; subProjects?: MvSubProject[] };
         const template = await templateRequest;
-        if (controller.signal.aborted) return;
+        if (signal?.aborted) return;
         setData(buildAssetValuationData(payload.project ?? null, payload.subProjects ?? [], template));
+        setError(null);
       } catch (loadError) {
-        if (controller.signal.aborted) return;
-        setError(loadError instanceof Error ? loadError.message : trRef.current("تعذّر تحميل أصول المشروع."));
+        if (signal?.aborted) return;
+        // A live refresh must not replace a usable workspace with an error just
+        // because the connection dropped briefly. Reconnect/visibility will retry.
+        if (!background || !dataRef.current) {
+          setError(loadError instanceof Error ? loadError.message : trRef.current("تعذّر تحميل أصول المشروع."));
+        }
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!background && !signal?.aborted) setLoading(false);
       }
-    })();
+    },
+    [projectId],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load({ signal: controller.signal });
     return () => controller.abort();
-  }, [projectId, reloadToken]);
+  }, [load, reloadToken]);
+
+  /** Keep socket refreshes behind local writes; the latest queued event runs on release. */
+  const trackWrite = useCallback(async <T,>(write: () => Promise<T>): Promise<T> => {
+    setPendingWrites((count) => count + 1);
+    try {
+      return await write();
+    } finally {
+      setPendingWrites((count) => Math.max(0, count - 1));
+    }
+  }, []);
+
+  useMvLiveRefresh(projectId, () => load({ background: true }), {
+    resources: ["mv", "assets"],
+    // These writes cannot change the assets, their valuation, folders, media,
+    // or the valuation table settings displayed by this workspace.
+    ignoreScopes: [
+      "workflow",
+      "locations",
+      "attachment-jobs",
+      "valuation-excel-files",
+      "inspectorFiles",
+      "valuation-settings",
+    ],
+    paused: loading || pendingWrites > 0 || hasLocalDraft || reportOpen,
+    minIntervalMs: 1200,
+  });
 
   const hostApi = useMemo(
     () =>
@@ -242,9 +301,27 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       settings: vocab.toEn(data.settings),
       folders: data.folders.map(cityOf),
       assets: data.assets.map(assetToPage),
-      saveAsset: (id, body) => hostApi.saveAsset(id, bodyToStore(body)),
-      saveSettings: (settings) => hostApi.saveSettings(vocab.toAr(settings)),
-      createAsset: async (name, folder) => assetToPage(await hostApi.createAsset(name, folder)),
+      saveAsset: async (id, body) => {
+        const result = await trackWrite(() => hostApi.saveAsset(id, bodyToStore(body)));
+        // أصل حُفظ «غير مكتمل»: لا تبقى له صورة حسابات قيمة في التقرير
+        if ("valuation" in body && !isValuationDone(body.valuation)) {
+          void removeReportImagesOfIncompleteAsset(projectId, id, tr("تقييم الأصول")).catch((cleanupError) =>
+            console.warn("asset report image cleanup failed", cleanupError),
+          );
+        }
+        return result;
+      },
+      saveSettings: (settings) => trackWrite(() => hostApi.saveSettings(vocab.toAr(settings))),
+      saveSelection: (id, changes) => trackWrite(() => hostApi.saveSelection(id, changes)),
+      deleteImage: (id, key) => trackWrite(() => hostApi.deleteImage(id, key)),
+      uploadImages: (id, files) => trackWrite(() => hostApi.uploadImages(id, files)),
+      readPlate: (id, key) => trackWrite(() => hostApi.readPlate(id, key)),
+      updateAsset: (id, change) => trackWrite(() => hostApi.updateAsset(id, change)),
+      deleteAsset: (id) => trackWrite(() => hostApi.deleteAsset(id)),
+      createFolder: (path) => trackWrite(() => hostApi.createFolder(path)),
+      createAsset: async (name, folder) => assetToPage(await trackWrite(() => hostApi.createAsset(name, folder))),
+      renameFolder: (path, name) => trackWrite(() => hostApi.renameFolder(path, name)),
+      deleteFolder: (path) => trackWrite(() => hostApi.deleteFolder(path)),
       expanded: expandedRef.current,
       setExpanded: applyExpanded,
       reload: () => setReloadToken((token) => token + 1),
@@ -262,27 +339,45 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       },
       applyTemplate: async () => {
         const record = await fetchValuationSettings();
-        if (!record.settings) throw new Error(tr("لا توجد إعدادات افتراضية محفوظة."));
-        applyValuationLook(record.settings.UI);
-        await hostApi.saveSettings(projectPartOf(record.settings));
+        const settings = record.settings;
+        if (!settings) throw new Error(tr("لا توجد إعدادات افتراضية محفوظة."));
+        applyValuationLook(settings.UI);
+        await trackWrite(() => hostApi.saveSettings(projectPartOf(settings)));
         setReloadToken((token) => token + 1);
         return record;
       },
       openSettings: () => navigateRef.current("/machine-valuation/settings/valuation/lists"),
+      reportSource: (source) => {
+        reportSourceRef.current = source;
+      },
+      openReportImage: () => setReportOpen(true),
     };
     let destroy: (() => void) | null = null;
     try {
       destroy = mountAssetValuation(shadow, api);
       setEngineError(null);
+      const body = shadow.querySelector(".arv-body");
+      const syncDraftState = () => setHasLocalDraft(body?.classList.contains("is-dirty") === true);
+      syncDraftState();
+      const draftObserver = body ? new MutationObserver(syncDraftState) : null;
+      draftObserver?.observe(body!, { attributes: true, attributeFilter: ["class"] });
+      const previousDestroy = destroy;
+      destroy = () => {
+        draftObserver?.disconnect();
+        setHasLocalDraft(false);
+        previousDestroy?.();
+      };
     } catch (mountError) {
       console.error("asset valuation mount failed", mountError);
       setEngineError(mountError instanceof Error ? mountError.message : String(mountError));
     }
     return () => {
+      reportSourceRef.current = null;
+      setReportOpen(false);
       destroy?.();
       shadow.innerHTML = "";
     };
-  }, [applyExpanded, data, hostApi, lang, pageHtml, projectId, tr, vocab]);
+  }, [applyExpanded, data, hostApi, lang, pageHtml, projectId, tr, trackWrite, vocab]);
 
   // يغادر المستخدم الصفحة وهي ممددة: لا نترك الواجهة مغطاة.
   useEffect(() => () => {
@@ -343,6 +438,18 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
         ) : null}
         <div ref={hostRef} className={hasAssets ? "h-full w-full" : "hidden"} />
       </main>
+      <MvAssetReportImageDialog
+        open={reportOpen && reportSourceRef.current != null}
+        onClose={() => setReportOpen(false)}
+        projectId={projectId}
+        source={reportSourceRef.current}
+        loadDetail={hostApi.loadDetail}
+        lang={lang}
+        onOpenReport={() => {
+          setReportOpen(false);
+          navigate(mvSimpleReportStepHref(projectId, "final-report"));
+        }}
+      />
     </MvWorkflowPageFrame>
   );
 }

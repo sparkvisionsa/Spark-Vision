@@ -92,10 +92,103 @@ export interface AssetValuationHost {
   applyTemplate(): Promise<unknown>;
   /** يفتح صفحة «إعدادات التقييم». */
   openSettings(): void;
+  /** يستلم من الصفحة مصدر بيانات «صورة للتقرير» عند التركيب. */
+  reportSource?(source: AssetReportSource): void;
+  /** زر «صورة للتقرير» في رأس الصفحة. */
+  openReportImage?(): void;
   /** ترجمة نصوص الصفحة (عربي ← إنجليزي في الواجهة الإنجليزية؛ بدونها تبقى عربية). */
   tr?(text: string): string;
   /** اتجاه الصفحة؛ «ltr» يعكس السحب والأسهم ومواضع القوائم. الافتراضي «rtl». */
   dir?: "rtl" | "ltr";
+}
+
+/* ───────── «صورة للتقرير»: بيانات الأصل وحساباته كما تعرضها الصفحة ───────── */
+
+export type AssetReportMethod = "market" | "cost";
+
+export interface AssetReportOpinion {
+  /** قيمة الوحدة قبل التصفية (المقارن المعتمد بعد التسويات، أو قيمة الوحدة بأسلوب التكلفة). */
+  base: number | null;
+  /** نسبة التصفية % عند تفعيلها. */
+  factor: number | null;
+  /** رأي قيمة الوحدة (بعد التصفية وإزالة الكسر العشري إن فُعّلت). */
+  unit: number | null;
+  qty: number;
+  total: number | null;
+}
+
+export interface AssetReportCompRow {
+  n: number;
+  adopted: boolean;
+  desc: string;
+  price: number | null;
+  bid: number | null;
+  basis: "price" | "bid";
+  /** قيمة كل عمود مواصفات في المقارن ونسبة تعديله. */
+  f: Record<string, { v: string; k: number | null }>;
+  sum: number;
+  after: number | null;
+  src: string;
+  url: string;
+}
+
+export interface AssetReportCostCell {
+  id: string;
+  label: string;
+  /** يظهر فقط عند تفعيل خيار في الأصل (الخردة، التقادم…). */
+  group: string | null;
+  lock: boolean;
+  v: number | string | null;
+  f: "money" | "pct" | "num" | "year" | "text";
+  /** قيمة معدّلة يدويًا بدل المحسوبة. */
+  manual?: boolean;
+}
+
+export interface AssetReportAsset {
+  id: string;
+  name: string;
+  folder: string;
+  category: string;
+  atype: string;
+  desc: string;
+  notes: string;
+  method: AssetReportMethod;
+  done: boolean;
+  /** «✓ التقييم مكتمل» محفوظ — وحده يسمح بإنتاج صورة حسابات القيمة للتقرير. */
+  complete: boolean;
+  /** تعديلات غير محفوظة في الصفحة. */
+  dirty: boolean;
+  useF: boolean;
+  round: boolean;
+  /** أعمدة جدول الأصل الظاهرة وقيمها. */
+  spec: Array<{ id: string; label: string; kind: string; value: string }>;
+  market: {
+    cols: Array<{ id: string; label: string; pct: boolean; pctLabel: string }>;
+    subject: Record<string, string>;
+    rows: AssetReportCompRow[];
+    avg: number | null;
+    adopted: number | null;
+    opinion: AssetReportOpinion;
+  };
+  cost: { has: boolean; cols: AssetReportCostCell[]; opinion: AssetReportOpinion };
+}
+
+export interface AssetReportModel {
+  assets: AssetReportAsset[];
+  currency: string;
+  /** عناوين الأعمدة الثابتة كما سمّاها المستخدم. */
+  headers: Record<"n" | "adopt" | "desc" | "price" | "bid" | "sum" | "after" | "src" | "url" | "f" | "opr" | "tot", string>;
+  /** ظهور الأعمدة الثابتة في الصفحة. */
+  show: Record<"desc" | "price" | "bid" | "src" | "url" | "opr" | "tot", boolean>;
+}
+
+export interface AssetReportSource {
+  model(ids?: string[]): AssetReportModel;
+  current(): string | null;
+  /** المجلد المحدد في قائمة الأصول (null = كل المجلدات). */
+  folder(): string | null;
+  inFolder(): string[];
+  all(): string[];
 }
 
 /** يركّب صفحة «تقييم الأصول» داخل ‎shadowRoot‎ ويعيد دالة الإزالة. */

@@ -18,6 +18,11 @@ def rep(old, new, count=1):
 
 
 html = html[html.index('<div class="app" dir="rtl">'):html.index('<script src="images.js">')].rstrip()
+# لا نفرض اعتماد أسلوب واحد للقيمة النهائية: تبويبا السوق والتكلفة
+# مستقلان ويمكن تعبئة أحدهما أو كليهما، لذلك تُحذف أزرار الاعتماد وشاراته.
+rep('<i class="adot" title="الأسلوب المعتمد"></i>', '', count=2)
+rep('<button type="button" class="adopt" data-m="market"></button>', '')
+rep('<button type="button" class="adopt" data-m="cost"></button>', '')
 # العنوان: الصفحة صارت «تقييم الأصول» داخل المشروع
 rep("<h1>مراجعة الأصول بالصور</h1>", "<h1>تقييم الأصول</h1>")
 rep("<p>اختر الأصل من القائمة، راجع صوره، وحدّث بياناته في العمود الأيسر</p>",
@@ -36,6 +41,9 @@ TPL_MENU = """<div class="exp tplm">
         </div>
         """
 html = html[:i] + TPL_MENU + html[j:]
+# زر «صورة للتقرير» بجانب «تصدير إكسل» (report_image_patch.py)
+from report_image_patch import patch_markup as _rpt_markup
+html = _rpt_markup(html)
 rep("<span>البيانات تُحفظ تلقائيًا في هذا المتصفح</span>", "<span>البيانات والصور مرتبطة بتبويب «الأصول» · احفظ بـ <kbd>Ctrl</kbd>+<kbd>S</kbd></span>")
 # بطاقة لوحة البيانات: صورة اللوحة المعيّنة أيقونة مصغّرة بجانب اسمها، والبيانات المقروءة تملأ البطاقة
 rep('<div class="pl-st" id="plateSt"></div>', '<div class="pl-row"><div class="pl-img-w" id="plateImgW"></div><div class="pl-st" id="plateSt"></div></div>')

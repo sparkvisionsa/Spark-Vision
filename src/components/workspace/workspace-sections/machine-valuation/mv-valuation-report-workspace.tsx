@@ -237,6 +237,20 @@ function applyMvReportCaptureClone(clonedDoc: Document, clonedElement?: HTMLElem
     raw.setAttribute("loading", "eager");
     raw.setAttribute("decoding", "sync");
   });
+  // A zero-sized canvas is legal in the live DOM, but Chromium rejects it
+  // when html2canvas later supplies it to CanvasRenderingContext2D.createPattern.
+  // The canvas contains no drawable pixels at that size, so a transparent 1px
+  // placeholder is the lossless capture equivalent and prevents the export
+  // from aborting before the affected page is rendered.
+  const captureRoot = clonedElement ?? clonedDoc.body;
+  const clonedCanvases = [
+    ...(captureRoot.tagName === "CANVAS" ? [captureRoot as HTMLCanvasElement] : []),
+    ...Array.from(captureRoot.querySelectorAll<HTMLCanvasElement>("canvas")),
+  ];
+  clonedCanvases.forEach((canvas) => {
+    if (canvas.width < 1) canvas.width = 1;
+    if (canvas.height < 1) canvas.height = 1;
+  });
   clonedDoc.querySelectorAll("input.mv-report-preparer-field").forEach((raw) => {
     const inp = raw as HTMLInputElement;
     const span = clonedDoc.createElement("span");
@@ -246,6 +260,38 @@ function applyMvReportCaptureClone(clonedDoc: Document, clonedElement?: HTMLElem
   });
   // html2canvas cannot parse color()/color-mix()/oklch() — convert them to rgba on the clone.
   sanitizeCloneColorsForHtml2Canvas(clonedDoc, clonedElement ?? clonedDoc.body);
+}
+
+/**
+ * html2canvas can also create an internal zero-sized canvas while resolving a
+ * repeated CSS background (so it is not present in `onclone`). Chromium throws
+ * instead of returning `null` from createPattern in that case. Guard only for
+ * the lifetime of one report capture and restore the native method immediately.
+ */
+async function withSafeReportCanvasPatterns<T>(capture: () => Promise<T>): Promise<T> {
+  if (typeof window === "undefined" || typeof window.CanvasRenderingContext2D === "undefined") {
+    return capture();
+  }
+  const prototype = window.CanvasRenderingContext2D.prototype;
+  const nativeCreatePattern = prototype.createPattern;
+  prototype.createPattern = function safeCreatePattern(
+    image: CanvasImageSource,
+    repetition: string | null,
+  ): CanvasPattern | null {
+    if (
+      typeof window.HTMLCanvasElement !== "undefined" &&
+      image instanceof window.HTMLCanvasElement &&
+      (image.width < 1 || image.height < 1)
+    ) {
+      return null;
+    }
+    return nativeCreatePattern.call(this, image, repetition);
+  };
+  try {
+    return await capture();
+  } finally {
+    prototype.createPattern = nativeCreatePattern;
+  }
 }
 
 function isReportChromeNode(node: Element) {
@@ -1557,6 +1603,8 @@ type ReportLayoutPrefs = {
   imageInnerGap: number;
   assetImageWidth: number;
   valuationImageWidth: number;
+  /** 0 = automatic by rendered height; otherwise a maximum per system-report page. */
+  valuationImagesPerPage: number;
   assetImagesPerPage: number;
   assetImagesPerRow: number;
   assetImagesUniformSize: boolean;
@@ -1795,6 +1843,7 @@ const defaultReportLayout: ReportLayoutPrefs = {
   imageInnerGap: 4,
   assetImageWidth: 32,
   valuationImageWidth: 86,
+  valuationImagesPerPage: 0,
   assetImagesPerPage: 9,
   assetImagesPerRow: 3,
   assetImagesUniformSize: true,
@@ -1815,6 +1864,7 @@ const legacyDefaultReportLayout: ReportLayoutPrefs = {
   imageInnerGap: 4,
   assetImageWidth: 32,
   valuationImageWidth: 86,
+  valuationImagesPerPage: 0,
   assetImagesPerPage: 9,
   assetImagesPerRow: 3,
   assetImagesUniformSize: true,
@@ -1843,6 +1893,7 @@ function readLayoutFromBundle(bundle: ValuationReportSessionBundle | null | unde
     imageInnerGap: n("imageInnerGap", defaultReportLayout.imageInnerGap),
     assetImageWidth: n("assetImageWidth", defaultReportLayout.assetImageWidth),
     valuationImageWidth: n("valuationImageWidth", defaultReportLayout.valuationImageWidth),
+    valuationImagesPerPage: Math.max(0, Math.min(8, n("valuationImagesPerPage", 0))),
     assetImagesPerPage: n("assetImagesPerPage", defaultReportLayout.assetImagesPerPage),
     assetImagesPerRow: n("assetImagesPerRow", defaultReportLayout.assetImagesPerRow),
     assetImagesUniformSize:
@@ -1993,6 +2044,7 @@ export default function MvValuationReportWorkspace({
   const [imageInnerGap, setImageInnerGap] = useState(initialLayout.imageInnerGap);
   const [assetImageWidth, setAssetImageWidth] = useState(initialLayout.assetImageWidth);
   const [valuationImageWidth, setValuationImageWidth] = useState(initialLayout.valuationImageWidth);
+  const [valuationImagesPerPage, setValuationImagesPerPage] = useState(initialLayout.valuationImagesPerPage);
   const [assetImagesPerPage, setAssetImagesPerPage] = useState(initialLayout.assetImagesPerPage);
   const [assetImagesPerRow, setAssetImagesPerRow] = useState(initialLayout.assetImagesPerRow);
   const [assetImagesUniformSize, setAssetImagesUniformSize] = useState(initialLayout.assetImagesUniformSize);
@@ -2117,6 +2169,7 @@ export default function MvValuationReportWorkspace({
     setImageInnerGap(d.imageInnerGap);
     setAssetImageWidth(d.assetImageWidth);
     setValuationImageWidth(d.valuationImageWidth);
+    setValuationImagesPerPage(d.valuationImagesPerPage);
     setAssetImagesPerPage(d.assetImagesPerPage);
     setAssetImagesPerRow(d.assetImagesPerRow);
     setAssetImagesUniformSize(d.assetImagesUniformSize);
@@ -2692,6 +2745,7 @@ export default function MvValuationReportWorkspace({
         imageInnerGap,
         assetImageWidth,
         valuationImageWidth,
+        valuationImagesPerPage,
         assetImagesPerPage,
         assetImagesPerRow,
         assetImagesUniformSize,
@@ -2724,6 +2778,7 @@ export default function MvValuationReportWorkspace({
     imageInnerGap,
     assetImageWidth,
     valuationImageWidth,
+    valuationImagesPerPage,
     assetImagesPerPage,
     assetImagesPerRow,
     assetImagesUniformSize,
@@ -2882,25 +2937,27 @@ export default function MvValuationReportWorkspace({
           if (sliceCount > 1) {
             setPdfExportLabel(t("report.export.exportingSlice", { page: i + 1, slice: sliceIndex + 1, total: sheets.length }));
           }
-          const canvas = await html2canvas(el, {
-            scale,
-            useCORS: true,
-            allowTaint: false,
-            logging: false,
-            backgroundColor: "#ffffff",
-            scrollX: 0,
-            scrollY: 0,
-            x: 0,
-            y: sliceIndex * sliceHeightCss,
-            width: w,
-            height: sliceHeightCss,
-            windowWidth: w,
-            windowHeight: sliceHeightCss,
-            imageTimeout: 12000,
-            removeContainer: true,
-            ignoreElements: createCaptureScopeFilter(el, isReportChromeNode),
-            onclone: applyMvReportCaptureClone,
-          });
+          const canvas = await withSafeReportCanvasPatterns(() =>
+            html2canvas(el, {
+              scale,
+              useCORS: true,
+              allowTaint: false,
+              logging: false,
+              backgroundColor: "#ffffff",
+              scrollX: 0,
+              scrollY: 0,
+              x: 0,
+              y: sliceIndex * sliceHeightCss,
+              width: Math.max(1, w),
+              height: Math.max(1, sliceHeightCss),
+              windowWidth: Math.max(1, w),
+              windowHeight: Math.max(1, sliceHeightCss),
+              imageTimeout: 12000,
+              removeContainer: true,
+              ignoreElements: createCaptureScopeFilter(el, isReportChromeNode),
+              onclone: applyMvReportCaptureClone,
+            }),
+          );
           const imageBytes = canvasToReportJpegBytes(canvas).finally(() => {
             canvas.width = 1;
             canvas.height = 1;
@@ -3007,25 +3064,27 @@ export default function MvValuationReportWorkspace({
           );
           setPdfExportProgress(15 + Math.round(((slideCounter - 0.4) / Math.max(sheets.length, slideCounter)) * 78));
 
-          const canvas = await html2canvas(el, {
-            scale,
-            useCORS: true,
-            allowTaint: false,
-            logging: false,
-            backgroundColor: "#ffffff",
-            scrollX: 0,
-            scrollY: 0,
-            x: 0,
-            y: sliceIndex * sliceHeightCss,
-            width: w,
-            height: sliceHeightCss,
-            windowWidth: w,
-            windowHeight: sliceHeightCss,
-            imageTimeout: 30000,
-            removeContainer: true,
-            ignoreElements: createCaptureScopeFilter(el, isReportChromeNode),
-            onclone: applyMvReportCaptureClone,
-          });
+          const canvas = await withSafeReportCanvasPatterns(() =>
+            html2canvas(el, {
+              scale,
+              useCORS: true,
+              allowTaint: false,
+              logging: false,
+              backgroundColor: "#ffffff",
+              scrollX: 0,
+              scrollY: 0,
+              x: 0,
+              y: sliceIndex * sliceHeightCss,
+              width: Math.max(1, w),
+              height: Math.max(1, sliceHeightCss),
+              windowWidth: Math.max(1, w),
+              windowHeight: Math.max(1, sliceHeightCss),
+              imageTimeout: 30000,
+              removeContainer: true,
+              ignoreElements: createCaptureScopeFilter(el, isReportChromeNode),
+              onclone: applyMvReportCaptureClone,
+            }),
+          );
           slides.push({
             dataUrl: canvas.toDataURL("image/png", 1),
             width: canvas.width,
@@ -4205,6 +4264,7 @@ export default function MvValuationReportWorkspace({
     imageInnerGap,
     assetImageWidth,
     valuationImageWidth,
+    valuationImagesPerPage,
     assetImagesPerPage,
     assetImagesPerRow,
     assetImagesUniformSize,
@@ -5330,9 +5390,11 @@ export default function MvValuationReportWorkspace({
                       onAssetPreview={() => setAssetImagesPreviewOpen(true)}
                       onManageAssetImages={() => navigate(`/machine-valuation/${projectId}/workflow/asset-images`)}
                       valuationImages={valuationAccountImages}
+                      valuationImagesPerPage={valuationImagesPerPage}
                       valuationOrder={valuationImageOrder}
                       onValuationReorder={reorderValuationImages}
                       onValuationWidthChange={updateValuationImageWidth}
+                      onValuationImagesPerPageChange={setValuationImagesPerPage}
                     />
                   )}
                 </div>

@@ -287,8 +287,6 @@ function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",fac
   const res=mktOf(x);$("vRes").textContent=money(res);
   renderCost(x);renderMC();updOpinion(x);
   {const dn=!!(x.val&&x.val.done),b=$("vDone");b.setAttribute("aria-pressed",dn);b.classList.toggle("on",dn);b.innerHTML=dn?__L("✓ التقييم مكتمل"):__L("○ التقييم غير مكتمل");b.title=dn?__L("اضغط لإرجاعه غير مكتمل"):__L("اضغط لتحديده مكتملًا")}
-  const m=methodOf(x);["market","cost"].forEach(k=>{$(k==="market"?"tMkt":"tCst").classList.toggle("adopted",m===k)});
-  SR.querySelectorAll(".adopt").forEach(b=>{const on=b.dataset.m===m;b.classList.toggle("is",on);b.textContent=on?__L("✓ الأسلوب المعتمد للقيمة النهائية"):__L("اعتماد هذا الأسلوب للقيمة النهائية")});
   $("tMkt").setAttribute("aria-selected",vTab==="market");$("tCst").setAttribute("aria-selected",vTab==="cost");$("vMkt").hidden=vTab!=="market";$("vCst").hidden=vTab!=="cost";
   const p=num(x.val.price),c=num(x.val.count)??x.qty??1,f=x.val.useF?num(x.val.factor):null;
   $("vUseF").checked=!!x.val.useF;$("vFactorCell").hidden=!x.val.useF;$("vMktGrid").classList.toggle("f3",!!x.val.useF);
@@ -563,7 +561,6 @@ function renderCost(x){const v=x.val;renderCostT(x);
 SR.querySelectorAll("#vCst input[data-k]").forEach(el=>{el.oninput=()=>{d().val[el.dataset.k]=el.value;if(el.dataset.k==="count"&&SR.activeElement!==$("vCount"))$("vCount").value=el.value;renderVal()};el.onchange=touch});
 SR.querySelectorAll(".vtabs [data-vt]").forEach(b=>b.onclick=()=>{vTab=b.dataset.vt;try{localStorage.setItem("assetReview.vTab",vTab)}catch(e){}renderVal()});
 SR.querySelector(".vtabs").addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();vTab=vTab==="market"?"cost":"market";renderVal();$(vTab==="market"?"tMkt":"tCst").focus()});
-SR.querySelectorAll(".adopt").forEach(b=>b.onclick=()=>{const x=d();if(methodOf(x)===b.dataset.m)return;x.val.method=b.dataset.m;touch();renderVal();toast(b.dataset.m==="cost"?__L("اعتُمد أسلوب التكلفة لهذا الأصل"):__L("اعتُمد أسلوب السوق لهذا الأصل"))});
 function renderValSum(){const sum=l=>l.reduce((s,a)=>s+(valOf(stOf(a))||0),0),vc=l=>l.filter(a=>valOf(stOf(a))!=null).length;
   const f=A[cur].city,fl=A.filter(a=>a.city===f);
   const fv=vc(fl),av=vc(A);
@@ -1306,6 +1303,47 @@ $("layoutReset").onclick=()=>{try{flushPersist();writeLocal();
        clearTimeout(setT);lastSet=JSON.stringify(setObj());noPersist=true;
        HOST.applyTemplate().catch(err=>{noPersist=false;if(!__dead)toast(__L("تعذّر تطبيق الإعدادات")+errMsg(err))})})}});
 }
+// ---- «صورة للتقرير»: بيانات الأصول وحساباتها كما في الصفحة لصورة «حسابات القيمة» في التقرير النهائي ----
+{const condName=i=>i!=null&&CONDS[i]?CONDS[i][0]:"";
+ const txt=v=>String(v??"").trim();
+ const specVal=(x,c)=>c.kind==="qty"?txt(x.qty):c.kind==="cond"?condName(x.cond):txt((x.specs||{})[c.id]);
+ const costCell=(x,c,p,v)=>{const O=v.ov||{};switch(c.t){
+   case"cond":return{v:condName(x.cond),f:"text"};
+   case"year":return{v:num((x.specs||{}).year),f:"year"};
+   case"vyear":return{v:num(v.vyear)??new Date().getFullYear(),f:"year"};
+   case"in":if(c.k==="life")return{v:num(v.life),f:"num"};if(c.k==="dis")return{v:String(v.dis??"").trim()!==""?num(v.dis):(p&&p.A?p.A.dis:null),f:"money"};return{v:num(v[c.k]),f:"money"};
+   case"pin":if(c.k==="phys")return{v:String(v.phys??"").trim()!==""?pct(v.phys):(p&&p.auto!=null?r2(p.auto):null),f:"pct"};return{v:pct(v[c.k]),f:"pct"};
+   case"calc":return{v:p?p[c.k]:null,f:c.k==="age"?"num":"money",manual:String(O[c.k]??"").trim()!==""};
+   case"liq":return{v:v.useF?pct(v.factor):null,f:"pct"};
+   case"op":return{v:opinionFor(x,"cost"),f:"money"};
+   case"opr":{const o=opinionFor(x,"cost");return{v:o==null?null:v.rnd!==false?Math.trunc(o+1e-9):r2(o),f:"money"}}
+   default:return{v:txt((v.cx||{})[c.id]),f:"text"}}};
+ const rptAsset=a=>{const x=stOf(a),v=x.val||{},TY=typeOf(x),m=methodOf(x),q=num(x.qty)??1,rn=v.rnd!==false;
+   const unitOf=k=>{const o=opinionFor(x,k);return o==null?null:rn?Math.trunc(o+1e-9):r2(o)};
+   const cl=colsOf(x),rows=v.comps||[],cp=costParts(x),ar=adoptedRow(x),ageO=String((v.ov||{}).age??"").trim()!=="";
+   const opinion=k=>{const u=unitOf(k);return{base:opinionBase(x,k),factor:v.useF?pct(v.factor):null,unit:u,qty:q,total:u==null?null:r2(u*q)}};
+   return{id:a.id,name:a.name,folder:a.city,category:TY.name,atype:txt((x.specs||{}).atype),desc:txt(x.desc),notes:txt(x.notes),
+     method:m,done:!!v.done,complete:!!(a.saved&&a.saved.val&&a.saved.val.done),dirty:isDirty(a),useF:!!v.useF,round:rn,
+     spec:specColsOf(x).map(c=>({id:c.id,label:c.label,kind:c.kind||(c.id==="atype"?"atype":""),value:specVal(x,c)})),
+     market:{cols:cl.map(c=>({id:c.id,label:c.label,pct:!c.nok,pctLabel:kLabel(c)})),
+       subject:Object.fromEntries(cl.map(c=>[c.id,c.kind==="cond"?condName(x.cond):txt((x.specs||{})[c.id])])),
+       rows:rows.map((r,i)=>({n:i+1,adopted:!!(r.id&&r.id===v.adoptId),desc:txt(r.desc),price:num(r.price),bid:num(r.bid),basis:effBasis(r),
+         f:Object.fromEntries(cl.map(c=>{const o=(r.f||{})[c.id]||{};return[c.id,{v:txt(o.v),k:num(o.k)}]})),
+         sum:csum(r,cl),after:cadj(r,cl),src:txt(r.src),url:txt(r.url)})),
+       avg:cavg(x),adopted:ar?cadj(ar,cl):null,opinion:opinion("market")},
+     cost:{has:!!cp,cols:ccVis(x).map(c=>Object.assign({id:c.id,label:c.id==="agev"&&ageO&&c.label===__L("العمر الفعلي")?__L("العمر الفعال"):c.label,group:c.g||null,lock:!!c.lock},costCell(x,c,cp,v))),opinion:opinion("cost")}}};
+ const model=ids=>{const set=Array.isArray(ids)?new Set(ids):null;
+   return{assets:A.filter(a=>!set||set.has(a.id)).map(rptAsset),currency:__L("ريال"),
+     headers:{n:hlv("mc:n","#"),adopt:hlv("mc:adopt",__L("معتمد")),desc:hlv("mc:desc",__L("الوصف")),price:hlv("mc:price",__L("السعر المطلوب")),bid:hlv("mc:bid",__L("السوم")),
+       sum:hlv("mc:sum",__L("مجموع المعاملات")),after:hlv("mc:after",__L("القيمة بعد التسويات")),src:hlv("mc:src",__L("المصدر")),url:hlv("mc:url",__L("رابط المصدر")),
+       f:hlv("sp:f",__L("التصفية %")),opr:hlv("sp:opr",__L("رأي قيمة الوحدة")),tot:hlv("sp:tot",__L("رأي القيمة النهائية"))},
+     show:{desc:!MCO.hd,price:!MCO.hp,bid:!MCO.hb,src:!MCO.hs,url:!MCO.hu,opr:!XH.opr,tot:!XH.tot}}};
+ if(typeof HOST.reportSource==="function")HOST.reportSource({model,
+   current:()=>A[cur]?A[cur].id:null,
+   folder:()=>cityF==="all"?null:cityF,
+   inFolder:()=>A.filter(inScope).map(a=>a.id),
+   all:()=>A.map(a=>a.id)});
+ const rb=$("rptBtn");if(rb)rb.onclick=()=>{if(typeof HOST.openReportImage==="function")HOST.openReportImage()};}
 // ---- الشريط الثابت: تمديد الصفحة + حفظ + حفظ والتالي ----
 {const rb=$("railExpand");const setE=on_=>{EXP=on_;BODY.classList.toggle("expanded",on_);rb.setAttribute("aria-pressed",on_);
    const t=on_?__L("الرجوع للوضع الافتراضي"):__L("تمديد الصفحة");rb.setAttribute("aria-label",t);rb.title=t;

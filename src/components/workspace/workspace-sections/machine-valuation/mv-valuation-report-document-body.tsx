@@ -1366,6 +1366,8 @@ export interface MvValuationReportDocumentBodyProps {
   imageInnerGap: number;
   assetImageWidth: number;
   valuationImageWidth: number;
+  /** 0 = automatic by rendered height; otherwise a maximum per flowing page. */
+  valuationImagesPerPage?: number;
   assetImagesPerPage?: number;
   assetImagesPerRow?: number;
   assetImagesUniformSize?: boolean;
@@ -1466,6 +1468,7 @@ export function MvValuationReportDocumentBody({
   imageInnerGap,
   assetImageWidth,
   valuationImageWidth,
+  valuationImagesPerPage = 0,
   assetImagesPerPage = 9,
   assetImagesPerRow = 3,
   assetImagesUniformSize = true,
@@ -1889,6 +1892,33 @@ export function MvValuationReportDocumentBody({
         return imgs.map((image) => ({ approach, image }));
       })
     : [];
+  // Pack consecutive valuation images that use the same page orientation into
+  // one flowing annex. ReportFlowPages measures their real rendered heights,
+  // so a second (or third) image uses the remaining vertical space instead of
+  // forcing every image onto a new page.
+  const valuationSheetGroups: Array<{
+    orientation: MvReportPageOrientationPreference;
+    sheets: Array<(typeof valuationSheets)[number] & { vIdx: number }>;
+  }> = [];
+  valuationSheets.forEach((sheet, vIdx) => {
+    const pageKey = `valuation:${sheet.image.id}`;
+    const orientation = reportPageOrientations[pageKey] ?? sheet.image.preferredOrientation ?? "landscape";
+    const previous = valuationSheetGroups[valuationSheetGroups.length - 1];
+    const previousAnchor = vIdx > 0 ? `mv-annex-1-${vIdx - 1}` : "";
+    const previousHasInsertion = previousAnchor
+      ? (reportData.reportInsertedBlocks ?? []).some(
+          (block) => block.anchorId === previousAnchor && (block.position ?? "after") === "after",
+        )
+      : false;
+    const reachedManualPageLimit =
+      valuationImagesPerPage > 0 &&
+      Boolean(previous && previous.sheets.length >= valuationImagesPerPage);
+    if (!previous || previous.orientation !== orientation || previousHasInsertion || reachedManualPageLimit) {
+      valuationSheetGroups.push({ orientation, sheets: [{ ...sheet, vIdx }] });
+    } else {
+      previous.sheets.push({ ...sheet, vIdx });
+    }
+  });
   const editableCompanyNameNode = (
     <EditableBlock
       value={companyName}
@@ -3660,16 +3690,37 @@ export function MvValuationReportDocumentBody({
           </SectionShell>
         </ReportFlowPages>
       ) : (
-        valuationSheets.map(({ approach, image }, vIdx) => {
-          const anchorId = vIdx === 0 ? "mv-annex-1" : `mv-annex-1-${vIdx}`;
-          const pageKey = `valuation:${image.id}`;
+        valuationSheetGroups.map((group) => {
+          const groupKey = group.sheets.map(({ image }) => image.id).join(":");
           return (
-            <Fragment key={image.id}>
+            <Fragment key={groupKey}>
               <MvValuationAnnexImageSheet
                 projectId={projectId}
-                approach={approach}
-                image={image}
-                vIdx={vIdx}
+                orientation={group.orientation}
+                entries={group.sheets.map(({ approach, image, vIdx }) => {
+                  const pageKey = `valuation:${image.id}`;
+                  return {
+                    approach,
+                    image,
+                    vIdx,
+                    onOrientationChange: (orientation: MvReportPageOrientationPreference) =>
+                      onReportPageOrientationChange?.(pageKey, orientation),
+                    onDelete: hideValuationImage ? () => hideValuationImage(image.id) : undefined,
+                    titleNode: (
+                      <EditableBlock
+                        value={editableText(
+                          vIdx === 0 ? "heading.mv-annex-1" : `heading.mv-annex-1-${vIdx}`,
+                          nativeModelTitle("mv-annex-1", "حسابات القيمة"),
+                        )}
+                        onChange={(value) =>
+                          setTextOverride(vIdx === 0 ? "heading.mv-annex-1" : `heading.mv-annex-1-${vIdx}`, value)
+                        }
+                        className="min-h-[1.75rem] text-[14px]"
+                        multiline={false}
+                      />
+                    ),
+                  };
+                })}
                 companyName={companyName}
                 commercialRegistration={commercialRegistration}
                 logoSrc={logoSrc}
@@ -3679,24 +3730,12 @@ export function MvValuationReportDocumentBody({
                 imageShadow={imageShadow}
                 draftWatermark={sheetDraft}
                 resolveImageSrc={resolveImageSrc}
-                forcedOrientation={reportPageOrientations[pageKey]}
-                onOrientationChange={(orientation) => onReportPageOrientationChange?.(pageKey, orientation)}
-                onDelete={hideValuationImage ? () => hideValuationImage(image.id) : undefined}
-                titleNode={
-                  <EditableBlock
-                    value={editableText(
-                      vIdx === 0 ? "heading.mv-annex-1" : `heading.mv-annex-1-${vIdx}`,
-                      nativeModelTitle("mv-annex-1", "حسابات القيمة"),
-                    )}
-                    onChange={(value) =>
-                      setTextOverride(vIdx === 0 ? "heading.mv-annex-1" : `heading.mv-annex-1-${vIdx}`, value)
-                    }
-                    className="min-h-[1.75rem] text-[14px]"
-                    multiline={false}
-                  />
-                }
               />
-              {insertedAfterOnOwnPages(anchorId)}
+              {group.sheets.map(({ image, vIdx }) => (
+                <Fragment key={`inserted:${image.id}`}>
+                  {insertedAfterOnOwnPages(vIdx === 0 ? "mv-annex-1" : `mv-annex-1-${vIdx}`)}
+                </Fragment>
+              ))}
             </Fragment>
           );
         })

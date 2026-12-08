@@ -21,6 +21,7 @@ export type ServerWordMergeParams = {
   imageLayout?: {
     imagesPerRow: number;
     imagesPerPage: number;
+    valuationImagesPerPage?: number;
     clientImagesPerRow?: number;
     clientImagesPerPage?: number;
     imageQuality?: number;

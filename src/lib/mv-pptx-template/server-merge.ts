@@ -17,6 +17,7 @@ export type ServerPptxMergeParams = {
   imageLayout?: {
     assetImagesPerRow?: number;
     clientImagesPerRow?: number;
+    valuationImagesPerSlide?: number;
   };
 };
 
