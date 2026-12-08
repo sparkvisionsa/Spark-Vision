@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ai } from "@/ai/genkit";
+import { mvBackendOriginForProxy } from "@/lib/mv-backend-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,7 +71,70 @@ const AiTemplateAnalysisSchema = z.object({
   rules: z.array(z.string()),
 });
 
+type SessionUser = { id: string; role?: string | null; companyId?: string | null };
+
+/**
+ * This route runs inside Next.js and calls Gemini directly, and `middleware.ts`
+ * skips everything under /api, so it must check the session itself. It asks the
+ * Nest backend who the cookie belongs to instead of trusting anything the
+ * browser sends.
+ */
+async function resolveSessionUser(request: Request): Promise<SessionUser | null> {
+  const cookie = request.headers.get("cookie");
+  if (!cookie) return null;
+  try {
+    const response = await fetch(`${mvBackendOriginForProxy()}/api/auth/me`, {
+      method: "GET",
+      headers: {
+        cookie,
+        accept: "application/json",
+        // Same user agent as the browser, so the backend session fingerprint does not change.
+        "user-agent": request.headers.get("user-agent") ?? "",
+      },
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { user?: SessionUser | null };
+    return payload?.user?.id ? payload.user : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-user cap on Gemini calls. In-memory, so it is per Next.js instance; the
+ * backend metering planned for the points system replaces it.
+ */
+const ANALYSES_PER_HOUR = 10;
+const analysisLog = new Map<string, number[]>();
+
+function takeAnalysisSlot(userId: string): boolean {
+  const now = Date.now();
+  const recent = (analysisLog.get(userId) ?? []).filter((at) => now - at < 60 * 60 * 1000);
+  if (recent.length >= ANALYSES_PER_HOUR) {
+    analysisLog.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  analysisLog.set(userId, recent);
+  return true;
+}
+
 export async function POST(request: Request) {
+  const user = await resolveSessionUser(request);
+  if (!user) {
+    return NextResponse.json({ message: "يجب تسجيل الدخول." }, { status: 401 });
+  }
+  if (user.role !== "super_admin" && !user.companyId) {
+    return NextResponse.json({ message: "يجب اختيار الشركة النشطة أولاً." }, { status: 403 });
+  }
+  if (!takeAnalysisSlot(user.id)) {
+    return NextResponse.json(
+      { message: "تم بلوغ الحد المسموح لتحليل القوالب؛ حاول لاحقاً." },
+      { status: 429 },
+    );
+  }
+
   try {
     const body = BodySchema.parse(await request.json());
     const prompt = [
@@ -100,7 +164,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ template });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "تعذر تحليل قالب PDF بالذكاء الاصطناعي.";
-    return NextResponse.json({ message }, { status: 500 });
+    if (error instanceof z.ZodError) {
+      return NextResponse.json({ message: "بيانات الطلب غير صالحة." }, { status: 400 });
+    }
+    console.error("ai-template/analyze failed", error);
+    // Do not echo provider/internal error text back to the browser.
+    return NextResponse.json({ message: "تعذر تحليل قالب PDF بالذكاء الاصطناعي." }, { status: 500 });
   }
 }
