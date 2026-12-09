@@ -1,11 +1,13 @@
 "use client";
 
 import { useContext, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Loader2, Plus, Save, X } from "lucide-react";
+import { AlertTriangle, Loader2, Percent, Plus, Save, X } from "lucide-react";
 import { LanguageContext } from "@/components/layout-provider";
 import { toApiUrl } from "@/lib/api-url";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { AuthorRolesDropdown } from "@/components/author-roles-dropdown";
+import { autoFillPercentages, isInspectorType, missingRoles, missingRolesMessage, normalizeRoles, type AuthorRoleId } from "@/lib/author-roles";
 import {
   AssignmentNumberConfig, DEFAULT_ASSIGNMENT_CONFIG, formatDatePart,
   generateAssignmentNumber, sequenceCapacity,
@@ -68,7 +70,7 @@ const COPY = {
     earningsRate: "هامش ربح المطور %", defaultAge: "العمر الافتراضي", economicPct: "التقادم الاقتصادي %",
     careerPct: "التقادم الوظيفي %", evalDate: "تاريخ المعاينة", completedDate: "تاريخ التقييم", reportDate: "تاريخ التقرير",
     standards: "معايير التقييم", scope: "نطاق البحث والاستقصاء", assumptions: "الافتراضات", risks: "المخاطر وعدم اليقين",
-    reportAuthors: "معدّو التقرير", addAuthor: "إضافة معدّ", authorTitle: "المنصب", authorPick: "اختر معدّاً",
+    reportAuthors: "معدّو التقرير", addAuthor: "إضافة معدّ", authorRoles: "الأدوار", authorPct: "النسبة %", autoFillPct: "توزيع النسب تلقائياً", authorTitle: "المنصب", authorPick: "اختر معدّاً",
   },
   en: {
     title: "Default values",
@@ -114,7 +116,7 @@ const COPY = {
     earningsRate: "Developer profit %", defaultAge: "Assumed asset age", economicPct: "Economic obsolescence %",
     careerPct: "Functional obsolescence %", evalDate: "Inspection date", completedDate: "Valuation date", reportDate: "Report date",
     standards: "Valuation standards", scope: "Scope of investigation", assumptions: "Assumptions", risks: "Risks or uncertainty",
-    reportAuthors: "Report authors", addAuthor: "Add author", authorTitle: "Title", authorPick: "Select author",
+    reportAuthors: "Report authors", addAuthor: "Add author", authorRoles: "Roles", authorPct: "Contribution %", autoFillPct: "Auto-fill percentages", authorTitle: "Title", authorPick: "Select author",
   },
 };
 type T = (typeof COPY)["en"];
@@ -462,7 +464,7 @@ function AssignmentTab({ t, cfg, update }: { t: T; cfg: Cfg; update: (p: Partial
 type Region = { id: string; titleAr: string; titleEn: string };
 type City = Region & { regionId: string };
 type Hood = Region & { cityId: string };
-type Signatory = { id: string; name: string; jobTitle: string };
+type Signatory = { id: string; name: string; jobTitle: string; memberRole: string };
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -510,7 +512,7 @@ export default function DefaultValuesSection() {
     get(`/api/company/report-defaults?productId=${PRODUCT}`)
       .then((d) => {
         const rows = Array.isArray(d?.reportSignatoryRows) ? d.reportSignatoryRows : [];
-        setSignatories(rows.map((r: any) => ({ id: r.id, name: r.name, jobTitle: r.jobTitle ?? "" })));
+        setSignatories(rows.map((r: any) => ({ id: r.id, name: r.name, jobTitle: r.jobTitle ?? "", memberRole: r.memberRole ?? "" })));
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -650,34 +652,67 @@ export default function DefaultValuesSection() {
   );
 
   // ── report authors ──
-  const authors: { signatoryId: string; title: string }[] = values.reportAuthors ?? [];
-  const setAuthors = (list: typeof authors) => setVal("reportAuthors", list);
+  type AuthorRow = { signatoryId: string; title: string; roles?: AuthorRoleId[]; percentage?: string };
+  const authors: AuthorRow[] = values.reportAuthors ?? [];
+  const setAuthors = (list: AuthorRow[]) => setVal("reportAuthors", list);
+  const memberRoleOf = (id: string) => signatories.find((x) => x.id === id)?.memberRole;
+  const patchAuthor = (i: number, patch: Partial<AuthorRow>) =>
+    setAuthors(authors.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const missing = missingRoles(authors, memberRoleOf);
   const authorsBlock = (
     <Block title={t.groups.authors}>
       <div className="space-y-2 sm:col-span-2 lg:col-span-3">
-        {authors.map((a, i) => (
-          <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
-            <select className={controlCls} value={a.signatoryId}
-              onChange={(e) => {
-                const s = signatories.find((x) => x.id === e.target.value);
-                setAuthors(authors.map((x, j) => (j === i ? { signatoryId: e.target.value, title: s?.jobTitle ?? x.title } : x)));
-              }}>
-              <option value="">{t.authorPick}</option>
-              {signatories.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-            <input className={controlCls} placeholder={t.authorTitle} value={a.title}
-              onChange={(e) => setAuthors(authors.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
-            <button type="button" aria-label="remove" onClick={() => setAuthors(authors.filter((_, j) => j !== i))}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-500">
-              <X className="h-4 w-4" />
-            </button>
+        {missing.length > 0 && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            {missingRolesMessage(missing, isRtl ? "ar" : "en")}
           </div>
-        ))}
-        <button type="button" onClick={() => setAuthors([...authors, { signatoryId: "", title: "" }])}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-slate-300 px-3 text-[13px] text-slate-500 transition hover:border-emerald-400 hover:text-emerald-600">
-          <Plus className="h-3.5 w-3.5" />
-          {t.addAuthor}
-        </button>
+        )}
+        {authors.map((a, i) => {
+          const mr = memberRoleOf(a.signatoryId);
+          const inspector = isInspectorType(mr);
+          return (
+            <div key={i} className="grid grid-cols-[1.6fr_1.2fr_90px_auto] items-center gap-2">
+              <select className={controlCls} value={a.signatoryId}
+                onChange={(e) => {
+                  const s = signatories.find((x) => x.id === e.target.value);
+                  patchAuthor(i, {
+                    signatoryId: e.target.value,
+                    title: s?.jobTitle ?? a.title,
+                    roles: normalizeRoles(s?.memberRole, a.roles),
+                    percentage: isInspectorType(s?.memberRole) ? "" : a.percentage,
+                  });
+                }}>
+                <option value="">{t.authorPick}</option>
+                {signatories.map((s) => (
+                  <option key={s.id} value={s.id}>{s.jobTitle ? `${s.jobTitle} — ${s.name}` : s.name}</option>
+                ))}
+              </select>
+              <AuthorRolesDropdown memberRole={mr} lang={isRtl ? "ar" : "en"} placeholder={t.authorRoles}
+                value={inspector ? ["inspection"] : a.roles ?? []}
+                onChange={(roles) => patchAuthor(i, { roles })} />
+              <input className={controlCls} inputMode="decimal" placeholder={t.authorPct} disabled={inspector}
+                value={inspector ? "" : a.percentage ?? ""}
+                onChange={(e) => patchAuthor(i, { percentage: e.target.value.replace(/[^\d.]/g, "") })} />
+              <button type="button" aria-label="remove" onClick={() => setAuthors(authors.filter((_, j) => j !== i))}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-500">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          );
+        })}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setAuthors([...authors, { signatoryId: "", title: "", roles: [], percentage: "" }])}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[13px] font-semibold text-emerald-700 transition hover:bg-emerald-100">
+            <Plus className="h-3.5 w-3.5" />
+            {t.addAuthor}
+          </button>
+          <button type="button" onClick={() => setAuthors(autoFillPercentages(authors.map((a) => ({ ...a, id: "" })), memberRoleOf).map(({ id, ...r }) => r))}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[13px] font-semibold text-emerald-700 transition hover:bg-emerald-100">
+            <Percent className="h-3.5 w-3.5" />
+            {t.autoFillPct}
+          </button>
+        </div>
       </div>
     </Block>
   );

@@ -1,5 +1,7 @@
 "use client";
 
+import { AuthorRolesDropdown } from "@/components/author-roles-dropdown";
+import { autoFillPercentages, isInspectorType, missingRoles, missingRolesMessage, normalizeRoles, type AuthorRoleId } from "@/lib/author-roles";
 import React, { useEffect, useState, useContext, useRef, useCallback } from "react";
 import { toApiUrl } from "@/lib/api-url";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -53,6 +55,7 @@ import {
   Zap,
   BarChart2,
   UserCheck,
+  Percent,
   ScrollText,
   Users,
   Building2,
@@ -85,12 +88,21 @@ const Z = {
   modal: 1000,
 };
 
+type AuthorEntryState = {
+  id: string;
+  signatoryId: string;
+  title: string;
+  roles: AuthorRoleId[];
+  percentage: string;
+};
+
 type CompanySignatoryOption = {
   id: string;
   name: string;
   jobTitle: string;
   membershipNo?: string;
   source: "user" | "reportOnly";
+  memberRole?: string;
 };
 
 const T = {
@@ -1785,11 +1797,7 @@ function emptyEval() {
     methodsIncome: { incomeTotal: "", incomeReason: "" },
     reportItems: { standards: "", scope: "", assumptions: "", risks: "" },
     authors: {
-      authorEntries: [{ id: cryptoRandomId(), signatoryId: "", title: "" }] as {
-        id: string;
-        signatoryId: string;
-        title: string;
-      }[],
+      authorEntries: [{ id: cryptoRandomId(), signatoryId: "", title: "", roles: [], percentage: "" }] as AuthorEntryState[],
     },
     comparisonRows: [emptyComparisonRow(), emptyComparisonRow()],
     appraiser: emptyAppraiserData(),
@@ -2385,14 +2393,14 @@ export function TransactionEvaluationPage({
       authors: {
         authorEntries: [
           ...p.authors.authorEntries,
-          { id: cryptoRandomId(), signatoryId: "", title: "" },
+          { id: cryptoRandomId(), signatoryId: "", title: "", roles: [], percentage: "" },
         ],
       },
     }));
   }, []);
 
   const updateAuthor = useCallback(
-    (rowId: string, patch: Partial<{ signatoryId: string; title: string }>) => {
+    (rowId: string, patch: Partial<Omit<AuthorEntryState, "id">>) => {
       setEv((p) => ({
         ...p,
         authors: {
@@ -2637,11 +2645,11 @@ export function TransactionEvaluationPage({
     : neighborhoods;
 
   function ensureAtLeastOneAuthor(
-    entries: { id: string; signatoryId: string; title: string }[],
-  ) {
+    entries: AuthorEntryState[],
+  ): AuthorEntryState[] {
     return entries.length > 0
       ? entries
-      : [{ id: cryptoRandomId(), signatoryId: "", title: "" }];
+      : [{ id: cryptoRandomId(), signatoryId: "", title: "", roles: [], percentage: "" }];
   }
 
   const buildEvFromTxData = useCallback((txData: any) => {
@@ -2833,6 +2841,8 @@ export function TransactionEvaluationPage({
                 id: typeof a.id === "string" && a.id ? a.id : cryptoRandomId(),
                 signatoryId: typeof a.signatoryId === "string" ? a.signatoryId : "",
                 title: typeof a.title === "string" ? a.title : "",
+                roles: Array.isArray(a.roles) ? a.roles : [],
+                percentage: typeof a.percentage === "string" ? a.percentage : "",
               }))
             : [1, 2, 3, 4]
                 .map((n) => ({
@@ -2840,7 +2850,7 @@ export function TransactionEvaluationPage({
                   title: pick(e[`author${n}Title`]),
                 }))
                 .filter((a) => a.signatoryId || a.title)
-                .map((a) => ({ id: cryptoRandomId(), ...a })),
+                .map((a) => ({ id: cryptoRandomId(), roles: [] as AuthorRoleId[], percentage: "", ...a })),
         ),
       },
       comparisonRows: e.comparisonRows?.length
@@ -2922,6 +2932,7 @@ export function TransactionEvaluationPage({
                 jobTitle: (r.jobTitle as string) ?? "",
                 membershipNo: (r.membershipNo as string) ?? "",
                 source: r.isReportOnly ? ("reportOnly" as const) : ("user" as const),
+                memberRole: (r.memberRole as string) ?? "",
               }));
 
               setSignatories(opts);
@@ -7411,6 +7422,26 @@ export function TransactionEvaluationPage({
             <SectionCard title={t.secAuthors} icon={<Users size={14}/>} lang={lang} >
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {(() => {
+              const missing = missingRoles(
+                ev.authors.authorEntries,
+                (id) => signatories.find((s) => s.id === id)?.memberRole,
+              );
+              return missing.length > 0 ? (
+                <div
+                  style={{
+                    padding: "8px 12px",
+                    fontSize: 12,
+                    color: "#92400e",
+                    background: "#fffbeb",
+                    border: "1px solid #fde68a",
+                    borderRadius: DS.radius.md,
+                  }}
+                >
+                  ⚠ {missingRolesMessage(missing, lang === "ar" ? "ar" : "en")}
+                </div>
+              ) : null;
+            })()}
             {ev.authors.authorEntries.map((entry, idx) => {
               const picked = signatories.find((s) => s.id === entry.signatoryId);
               return (
@@ -7418,7 +7449,7 @@ export function TransactionEvaluationPage({
                   key={entry.id}
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "1fr 1fr auto",
+                    gridTemplateColumns: "1.6fr 1.2fr 100px auto",
                     gap: 10,
                     alignItems: "end",
                     padding: "12px 14px",
@@ -7439,7 +7470,7 @@ export function TransactionEvaluationPage({
                         marginBottom: 4,
                       }}
                     >
-                      {lang === "ar" ? `معد ${idx + 1} — الاسم` : `Author ${idx + 1} — Name`}
+                      {lang === "ar" ? `معد ${idx + 1}` : `Author ${idx + 1}`}
                     </label>
                     <Select
                       value={entry.signatoryId}
@@ -7449,13 +7480,15 @@ export function TransactionEvaluationPage({
                         updateAuthor(entry.id, {
                           signatoryId: val,
                           title: sig ? sig.jobTitle : entry.title,
+                          roles: normalizeRoles(sig?.memberRole, entry.roles),
+                          percentage: isInspectorType(sig?.memberRole) ? "" : entry.percentage,
                         });
                       }}
                     >
                       <option value="">{lang === "ar" ? "بدون" : "None"}</option>
                       {signatories.map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.name}
+                          {s.jobTitle ? `${s.jobTitle} — ${s.name}` : s.name}
                           {s.source === "reportOnly"
                             ? lang === "ar"
                               ? " (معدّ تقرير)"
@@ -7478,11 +7511,35 @@ export function TransactionEvaluationPage({
                         marginBottom: 4,
                       }}
                     >
-                      {lang === "ar" ? `معد ${idx + 1} — المنصب` : `Author ${idx + 1} — Title`}
+                      {lang === "ar" ? "الأدوار" : "Roles"}
+                    </label>
+                    <AuthorRolesDropdown
+                      memberRole={picked?.memberRole}
+                      lang={lang === "ar" ? "ar" : "en"}
+                      placeholder={lang === "ar" ? "اختر الأدوار" : "Select roles"}
+                      value={isInspectorType(picked?.memberRole) ? ["inspection"] : entry.roles}
+                      onChange={(roles) => updateAuthor(entry.id, { roles })}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: "block",
+                        fontSize: 10,
+                        color: DS.textLight,
+                        fontWeight: 700,
+                        textTransform: "uppercase" as const,
+                        letterSpacing: "0.06em",
+                        marginBottom: 4,
+                      }}
+                    >
+                      {lang === "ar" ? "النسبة %" : "Contribution %"}
                     </label>
                     <Input
-                      value={entry.title}
-                      onChange={(e) => updateAuthor(entry.id, { title: e.target.value })}
+                      readOnly={isInspectorType(picked?.memberRole)}
+                      value={isInspectorType(picked?.memberRole) ? "" : entry.percentage}
+                      onChange={(e) => updateAuthor(entry.id, { percentage: e.target.value.replace(/[^\d.]/g, "") })}
                     />
                   </div>
 
@@ -7512,6 +7569,7 @@ export function TransactionEvaluationPage({
               );
             })}
 
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignSelf: "flex-start" }}>
             <button
               type="button"
               onClick={addAuthor}
@@ -7519,7 +7577,6 @@ export function TransactionEvaluationPage({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 6,
-                alignSelf: "flex-start",
                 padding: "8px 14px",
                 background: `${DS.primary}12`,
                 border: `1.5px solid ${DS.primary}35`,
@@ -7534,6 +7591,39 @@ export function TransactionEvaluationPage({
               <UserCheck size={14} />
               {lang === "ar" ? "إضافة معدّ" : "Add Author"}
             </button>
+
+<button
+              type="button"
+              onClick={() =>
+                setEv((p) => ({
+                  ...p,
+                  authors: {
+                    authorEntries: autoFillPercentages(
+                      p.authors.authorEntries,
+                      (id) => signatories.find((s) => s.id === id)?.memberRole,
+                    ),
+                  },
+                }))
+              }
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "8px 14px",
+                background: `${DS.primary}12`,
+                border: `1.5px solid ${DS.primary}35`,
+                borderRadius: DS.radius.md,
+                color: DS.primary,
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+                fontFamily: "inherit",
+              }}
+            >
+              <Percent size={14} />
+              {lang === "ar" ? "توزيع النسب تلقائياً" : "Auto-fill percentages"}
+            </button>
+            </div>
           </div>
         </div>
             </SectionCard>
