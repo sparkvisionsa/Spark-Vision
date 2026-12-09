@@ -7,6 +7,7 @@ import type {
   AssetValuationHostAsset,
   AssetValuationPlateRead,
   AssetValuationVoice,
+  AssetValuationVoiceTranscript,
 } from "./asset-valuation-engine";
 import type { AvTranslate } from "./asset-valuation-i18n";
 
@@ -82,6 +83,66 @@ function picImageName(image: PicAssetImage): string | undefined {
     }
   }
   return undefined;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** أقصى ضلع لنسخة صورة اللوحة المرسلة للقراءة (يطابق ما يرسله الخادم للنموذج). */
+const PLATE_EDGE = 2048;
+
+/**
+ * نسخة JPEG مصغّرة من صورة اللوحة كما يعرضها المتصفح (غالبًا من ذاكرته فورًا)، فلا يحتاج الخادم لتنزيل
+ * الأصل الكامل من التخزين. ‎null‎ إن لم تكن الصورة جاهزة بسرعة أو كانت من نطاق آخر — فيقرأها الخادم بنفسه.
+ */
+async function plateImageForRead(src: string | undefined): Promise<string | null> {
+  if (!src || typeof window === "undefined" || typeof document === "undefined") return null;
+  let url: URL;
+  try {
+    url = new URL(src, window.location.href);
+  } catch {
+    return null;
+  }
+  // صورة من نطاق آخر تجعل اللوحة «ملوّثة» فلا يمكن تصديرها
+  if (url.origin !== window.location.origin) return null;
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url.href;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      img.decode(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), 2500);
+      }),
+    ]);
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (!w || !h) return null;
+    const scale = Math.min(1, PLATE_EDGE / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob || blob.size < 1024) return null;
+    return await blobToDataUrl(blob);
+  } catch {
+    // لم تجهز الصورة في الوقت المحدد: أوقف تنزيلها ودع الخادم يقرأ الأصل
+    img.src = "";
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function voiceNoteSrc(projectId: string, note: PicAssetVoiceNote): AssetValuationVoice | null {
@@ -250,8 +311,28 @@ export function createAssetValuationApi(options: {
       return null;
     },
 
-    readPlate: (id: string, key: string) =>
-      requestJson<AssetValuationPlateRead>(subUrl(id, "/nameplate-ocr"), { method: "POST", body: JSON.stringify({ key }) }),
+    readPlate: async (id: string, key: string, src?: string) => {
+      const image = await plateImageForRead(src);
+      return requestJson<AssetValuationPlateRead>(subUrl(id, "/nameplate-ocr"), {
+        method: "POST",
+        body: JSON.stringify(image ? { key, image } : { key }),
+      });
+    },
+
+    /** يحوّل ملاحظة صوتية إلى نص: المقطع المحفوظ بمفتاحه، والمقطع المحلي (‎blob:‎) بصوته نفسه. */
+    transcribeVoice: async (id: string, clip: { key: string; src: string }) => {
+      const body: Record<string, unknown> = { key: clip.key };
+      if (/^(blob:|data:)/.test(clip.src)) {
+        const blob = await fetch(clip.src).then((response) => response.blob());
+        if (blob.size > 60 * 1024 * 1024) throw new Error(tr("المقطع الصوتي كبير جدًا للتحويل إلى نص."));
+        body.audio = await blobToDataUrl(blob);
+        if (blob.type) body.mimeType = blob.type;
+      }
+      return requestJson<AssetValuationVoiceTranscript>(subUrl(id, "/voice-transcribe"), {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
 
     updateAsset: async (id: string, change: { name?: string; folder?: string }) => {
       const registry = reg();

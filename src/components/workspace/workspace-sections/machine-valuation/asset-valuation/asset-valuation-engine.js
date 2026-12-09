@@ -676,7 +676,7 @@ function updPlayer(){const c=clip();if(!c)return;const dur=c.dur||0;
 function renderVoice(){const cs=d().clips;clipIdx=Math.min(clipIdx,Math.max(0,cs.length-1));const has=cs.length>0;
   $("player").hidden=!has;$("noClip").hidden=has;$("clipText").disabled=!has;
   if(SR.activeElement!==$("clipText"))$("clipText").value=has?cs[clipIdx].text:"";
-  if(has){let s=(clipIdx+3)*97+cur*31;$("wave").innerHTML=Array.from({length:32},()=>{s=(s*9301+49297)%233280;return `<i style="height:${20+Math.round(s/233280*80)}%"></i>`}).join("");updPlayer()}renderClips()}
+  if(has){let s=(clipIdx+3)*97+cur*31;$("wave").innerHTML=Array.from({length:32},()=>{s=(s*9301+49297)%233280;return `<i style="height:${20+Math.round(s/233280*80)}%"></i>`}).join("");updPlayer()}renderClips();renderTx();autoTx()}
 $("playBtn").onclick=()=>{const c=clip();if(!c)return;if(playing){stopAudio();return}
   if(pos>=(c.dur||0))pos=0;playing=true;
   if(c.src){if(audio.src!==c.src)audio.src=c.src;audio.currentTime=pos;audio.playbackRate=rate;audio.play().catch(()=>{playing=false;updPlayer()})}
@@ -737,6 +737,57 @@ on(SR,"click",e=>{const b=e.target.closest("[data-dict]");if(!b||!dict)return;
 $("audIn").onchange=e=>{const f=e.target.files[0];e.target.value="";if(!f)return;if(!/^audio\//.test(f.type)&&!/\.(mp3|m4a|wav|ogg|webm|aac|opus)$/i.test(f.name)){toast(__L("الملف المختار ليس ملفًا صوتيًا"));return}
   const ai=cur,u=URL.createObjectURL(f),au=new Audio();let done=false;const fin=dur=>{if(done)return;done=true;URL.revokeObjectURL(u);addClip(ai,f,dur,"")};
   au.preload="metadata";au.onloadedmetadata=()=>fin(isFinite(au.duration)?au.duration:0);au.onerror=()=>fin(0);setTimeout(()=>fin(0),4000);au.src=u};
+
+// ---- تحويل الملاحظات الصوتية إلى نص (voice_plate_patch) ----
+{const st=document.createElement("style");st.textContent=`
+.clip-tx{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;line-height:1.5;color:var(--muted);margin-top:-1px}
+.clip-tx:empty{display:none}
+.clip-tx .ocr-ld{color:var(--accent-ink);font-weight:600;gap:6px}
+.clip-tx .ocr-ld i{width:10px;height:10px;border-width:2px}
+.clip-tx .tx-err{color:var(--c6);font-weight:600}
+.clip-tx .tx-ok{color:var(--accent-ink);font-weight:600}
+.clip-tx .mini{height:20px;font-size:10px;margin-inline-start:auto}
+.clip-tx .mini.armed{border-color:var(--c6);color:var(--c6)}
+#clipText.tx-busy{background-image:linear-gradient(90deg,transparent,var(--accent-soft),transparent);background-size:200% 100%;animation:arvtx 1.4s linear infinite}
+@keyframes arvtx{from{background-position:200% 0}to{background-position:-200% 0}}`;SR.appendChild(st);
+ const fl=$("clipText")&&$("clipText").closest(".fld");if(fl&&!$("clipTx")){const el=document.createElement("div");el.id="clipTx";el.className="clip-tx";el.setAttribute("aria-live","polite");fl.after(el)}}
+// حالة التحويل لكل مقطع (بمفتاحه): "loading" | {err} | {empty:true} | {done:true}
+const TXS=new Map(),TXQ=new Map();
+const canTx=()=>typeof HOST.transcribeVoice==="function";
+function renderTx(){const box=$("clipTx");if(!box)return;const a=A[cur],c=clip(),ta=$("clipText");
+  if(!a||!c||!c.key||!canTx()){box.innerHTML="";if(ta)ta.classList.remove("tx-busy");return}
+  const s=TXS.get(c.key),busy=s==="loading",has=!!String(c.text||"").trim();if(ta)ta.classList.toggle("tx-busy",busy&&!has);
+  if(busy){box.innerHTML=__L('<span class="ocr-ld"><i aria-hidden="true"></i>جارٍ تحويل المقطع إلى نص…</span>');return}
+  const btn=(label,title)=>`<button type="button" class="mini" data-tx="${has?"redo":"run"}" title="${title}">${label}</button>`;
+  if(s&&s.err!=null){box.innerHTML=`<span class="tx-err">${__L("تعذّر تحويل المقطع إلى نص")}${s.err?" · "+esc(String(s.err).slice(0,120)):""}</span>`+btn(__L("↻ إعادة المحاولة"),__L("تحويل المقطع إلى نص مرة أخرى"));return}
+  if(s&&s.empty&&!has){box.innerHTML=`<span>${__L("لم يُتعرّف على كلام واضح في هذا المقطع.")}</span>`+btn(__L("↻ إعادة المحاولة"),__L("تحويل المقطع إلى نص مرة أخرى"));return}
+  if(!c.src){box.innerHTML="";return}
+  box.innerHTML=(s&&s.done&&has?`<span class="tx-ok">${__L("✓ حُوّل المقطع إلى نص بالذكاء الاصطناعي · راجعه قبل الاعتماد.")}</span>`:"")+
+   (has?btn(__L("↻ إعادة التحويل"),__L("استبدال النص الحالي بتحويل جديد للمقطع")):btn(__L("تحويل إلى نص"),__L("تحويل المقطع الصوتي إلى نص بالذكاء الاصطناعي")))}
+// مقطع محفوظ في ملاحظات الأصل: يُكتب نصه في النسخة المحفوظة (والمسودة إن كان نصها فارغًا) ويُحفظ تقييم الأصل فورًا.
+// مقطع محلي (سُجّل أو أُرفق في المتصفح): يُكتب نصه في المسودة ويُحفظ مع الأصل عند «حفظ».
+function applyTx(a,key,text,force,local){let hit=false;
+  (local?[a.draft]:[a.saved,a.draft]).forEach(x=>x&&(x.clips||[]).forEach(q=>{if(q.key===key&&(force||!String(q.text||"").trim())){q.text=text;hit=true}}));
+  if(!hit)return false;
+  if(!local&&a.id&&a.saved){a.saved.clipTexts=Object.assign({},a.saved.clipTexts||{},{[key]:text});
+    HOST.saveAsset(a.id,{valuation:toHost(a.saved,a).valuation}).then(()=>{writeLocal()}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ نص المقطع")+errMsg(err))})}
+  else persist();
+  if(A[cur]===a){const c=clip(),ta=$("clipText");if(c&&c.key===key&&ta&&SR.activeElement!==ta)ta.value=c.text||"";renderList()}
+  return true}
+function runTx(a,c,force){if(!a||!a.id||!c||!c.key||!c.src||!canTx()||TXQ.has(c.key))return;const key=c.key,local=/^(blob:|data:)/.test(String(c.src));
+  TXS.set(key,"loading");if(A[cur]===a)renderTx();
+  const p=Promise.resolve().then(()=>HOST.transcribeVoice(a.id,{key,src:c.src})).then(r=>{if(__dead)return;const text=String(r&&r.text||"").trim();
+      if(!text){TXS.set(key,{empty:true});return}
+      if(applyTx(a,key,text,force,local))TXS.set(key,{done:true});else TXS.delete(key)})
+    .catch(err=>{if(!__dead)TXS.set(key,{err:String(err&&err.message||"")})})
+    .finally(()=>{TXQ.delete(key);if(!__dead&&A[cur]===a)renderTx()});
+  TXQ.set(key,p)}
+// تحويل تلقائي لكل مقطع بلا نص في الأصل المفتوح (مرة واحدة لكل مقطع في الجلسة)
+function autoTx(){const a=A[cur];if(!a||!a.loaded||!canTx())return;
+  (d().clips||[]).forEach(c=>{if(c&&c.key&&c.src&&!String(c.text||"").trim()&&!TXS.has(c.key))runTx(a,c,false)})}
+on(SR,"click",e=>{const b=e.target.closest&&e.target.closest("[data-tx]");if(!b)return;const a=A[cur],c=clip();if(!a||!c)return;
+  if(b.dataset.tx==="redo"){arm(b,()=>runTx(a,c,true));return}runTx(a,c,false)});
+$("clipText").addEventListener("input",()=>{const c=clip();if(c&&TXS.get(c.key)&&TXS.get(c.key).done){TXS.delete(c.key);renderTx()}});
 
 // Technical data table: columns come from the asset type (base / optional, show-hide, catalog, custom)
 let SPT={z:1,two:false};try{const o=JSON.parse(localStorage.getItem("assetReview.specTable")||"{}");if(o.z)SPT.z=o.z;SPT.two=!!o.two}catch(e){}
@@ -1011,10 +1062,15 @@ function renderOcr(){const a=A[cur],box=$("ocr");box.hidden=!a.ocr;if(!a.ocr)ret
 function runOcr(force){const a=A[cur],me=a;a.ocrFor=a.plate;const key=a.loaded&&a.plate>=0?a.keys[a.plate]:null;
   if(!key){a.ocr="off";renderOcr();return}
   const c=a.media.ocr;if(!force&&c&&c.key===key){a.ocr=ocrRows(c);renderOcr();return}
-  a.ocr="loading";renderOcr();if(a.ocrReq||a.mediaPending||a.media.plate!==key)return;
-  a.ocrReq=true;HOST.readPlate(a.id,key).then(r=>{me.ocrReq=false;if(__dead)return;me.media.ocr=Object.assign({},r,{key});saveMedia(me);
-    if(me.plate>=0&&me.keys[me.plate]===key){me.ocr=ocrRows(me.media.ocr);me.ocrFor=me.plate}if(A[cur]===me)renderOcr()})
-   .catch(err=>{me.ocrReq=false;if(__dead)return;if(me.plate>=0&&me.keys[me.plate]===key)me.ocr={err:String(err&&err.message||"")};if(A[cur]===me)renderOcr()})}
+  a.ocr="loading";renderOcr();if(a.ocrReq===key)return;
+  // تبدأ القراءة فورًا (الخادم يقبل أي صورة من صور الأصل)، ومصدر الصورة المعروضة يُغني عن تنزيل الأصل الكامل
+  a.ocrReq=key;const src=a.photos&&a.plate>=0?a.photos[a.plate]:undefined;
+  const still=()=>me.plate>=0&&me.keys[me.plate]===key,again=()=>{if(me.ocr==="loading"&&A[cur]===me)runOcr()};
+  HOST.readPlate(a.id,key,src).then(r=>{if(me.ocrReq===key)me.ocrReq=false;if(__dead)return;
+    if(!still()){again();return}
+    me.media.ocr=Object.assign({},r,{key});me.ocr=ocrRows(me.media.ocr);me.ocrFor=me.plate;saveMedia(me);if(A[cur]===me)renderOcr()})
+   .catch(err=>{if(me.ocrReq===key)me.ocrReq=false;if(__dead)return;if(!still()){again();return}
+    me.ocr={err:String(err&&err.message||"")};if(A[cur]===me)renderOcr()})}
 $("ocr").onclick=e=>{const b=e.target.closest("[data-ocr]");if(!b)return;const a=A[cur],v=b.dataset.ocr;
   if(v==="close"){a.ocr=null;renderOcr();return}
   if(v==="retry"){runOcr(true);return}

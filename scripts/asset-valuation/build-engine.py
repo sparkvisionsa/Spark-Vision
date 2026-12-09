@@ -488,6 +488,10 @@ rep("// ---- الشريط الثابت: تمديد الصفحة + حفظ + حف�
 from report_image_patch import patch_engine as _rpt_engine
 s = _rpt_engine(s)
 
+# تحويل الملاحظات الصوتية إلى نص + قراءة اللوحة فور تعيينها (voice_plate_patch.py)
+from voice_plate_patch import patch_engine as _voice_plate_engine
+s = _voice_plate_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')
