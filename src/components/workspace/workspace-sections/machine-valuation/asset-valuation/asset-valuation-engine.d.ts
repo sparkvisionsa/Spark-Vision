@@ -58,6 +58,17 @@ export interface AssetValuationPlateRead {
   text: string;
 }
 
+/** نتيجة تحويل ملاحظة صوتية إلى نص. */
+export interface AssetValuationVoiceTranscript {
+  key: string;
+  at: string;
+  engine: "ai";
+  model: string;
+  /** هل في المقطع كلام مفهوم. */
+  hasSpeech: boolean;
+  text: string;
+}
+
 export interface AssetValuationHost {
   /** مفتاح التخزين المحلي للمسودات غير المحفوظة وحالة الواجهة. */
   draftKey: string;
@@ -74,7 +85,10 @@ export interface AssetValuationHost {
   deleteImage(id: string, key: string): Promise<unknown>;
   /** يرفع الصور إلى الأصل ويُحلّ عند اكتمال الرفع. */
   uploadImages(id: string, files: File[]): Promise<unknown>;
-  readPlate(id: string, key: string): Promise<AssetValuationPlateRead>;
+  /** يقرأ صورة اللوحة؛ ‎src‎ مصدر الصورة المعروضة ليُرسل منها نسخة مصغّرة بدل تنزيل الأصل على الخادم. */
+  readPlate(id: string, key: string, src?: string): Promise<AssetValuationPlateRead>;
+  /** يحوّل ملاحظة صوتية إلى نص (Gemini على الخادم). بدونها لا يظهر التحويل في بطاقة الملاحظة الصوتية. */
+  transcribeVoice?(id: string, clip: { key: string; src: string }): Promise<AssetValuationVoiceTranscript>;
   updateAsset(id: string, change: { name?: string; folder?: string }): Promise<unknown>;
   deleteAsset(id: string): Promise<unknown>;
   createFolder(path: string): Promise<unknown>;

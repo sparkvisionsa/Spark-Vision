@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useResourceRefresh } from "@/components/support/realtime-provider";
 import {
   AlertTriangle,
   ArrowDownWideNarrow,
@@ -45,6 +44,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { writeProjectSummaryCache } from "./mv-project-summary-loader";
+import { useMvLiveRefresh } from "./mv-realtime";
 import {
   Select,
   SelectContent,
@@ -1603,7 +1603,24 @@ export default function MvProjectsDashboard() {
     }
   }, [projects.length, toast, t]);
 
-  useResourceRefresh("mv", () => { if (user && !authLoading) void fetchProjects({ forceRefresh: true }); });
+  /**
+   * القائمة حيّة عبر Socket.IO: أي كتابة على مشاريع الشركة (إنشاء، حذف، استعادة، الحالة،
+   * المرحلة، النوع، الاسم، المجلدات، الأصول) أو صور/أصول تطبيق المعاينة (`assets`) تعيد
+   * جلبها بصمت، من أي متصفح أو مستخدم. التبويب نفسه يُحدَّث أيضًا لأن أعمالًا تجري في
+   * الخلفية (الرفع المستمر بعد مغادرة المشروع) تغيّر الأعداد والتقدّم. لا تتداخل
+   * الطلبات، وتُجمع موجات التغييرات (رفع صور كثيرة) بحد أدنى بين جلبين، وتُؤجَّل أثناء
+   * حفظ تعديل سريع من الجدول حتى لا يعيد جلبٌ قديم القيمة السابقة.
+   */
+  useMvLiveRefresh(
+    undefined,
+    () => (user && !authLoading ? fetchProjects({ forceRefresh: true }) : undefined),
+    {
+      includeSelf: true,
+      minIntervalMs: 1500,
+      paused: workflowStatusSavingId !== null,
+      enabled: Boolean(user) && !authLoading,
+    },
+  );
 
   /** بعد انتهاء تحميل الجلسة (أو تغيّر المستخدم/الشركة) نعيد الجلب حتى تُطبَّق فلترة الخادم بالكوكيز الصحيحة. */
   useEffect(() => {
