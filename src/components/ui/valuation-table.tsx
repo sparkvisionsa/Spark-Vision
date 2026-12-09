@@ -22,6 +22,7 @@ import { toApiUrl } from "@/lib/api-url";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { RealEstateSearchValues } from "@/components/ui/real-estate-search";
 import { useProductPermissions } from "@/hooks/use-product-permissions";
+import { useAuthTracking } from "@/components/auth-tracking-provider";
 
 import {
   Tooltip,
@@ -850,14 +851,10 @@ const STATUS_CONFIG: Record<
   pending: { bg: "bg-[#eef1f5]", text: "text-[#6f7f95]", dot: "bg-[#6f7f95]" },
 };
 
-// ─── dummy note data ──────────────────────────────────────────────────────────
-
-const DUMMY_AUTHORS: NoteAuthor[] = [
-  { id: "u1", name: "أحمد الزهراني", role: "مقيّم", color: "bg-cyan-500" },
-  { id: "u2", name: "سارة المالكي", role: "مراجع", color: "bg-violet-500" },
-  { id: "u3", name: "خالد العتيبي", role: "مدقق", color: "bg-emerald-500" },
-];
-const ME = DUMMY_AUTHORS[0];
+// ─── note author colour ───────────────────────────────────────────────────────
+// The backend takes the author id, name and role from the session; only the
+// avatar colour still comes from the browser.
+const MY_NOTE_COLOR = "bg-cyan-500";
 
 // ─── Avatar ───────────────────────────────────────────────────────────────────
 
@@ -3236,6 +3233,16 @@ export function NotesModal({
 }) {
   const { can } = useProductPermissions("real-estate-valuation");
   const canEditNotes = can("transactions.edit");
+  const { user: sessionUser } = useAuthTracking();
+  const ME = useMemo<NoteAuthor>(
+    () => ({
+      id: sessionUser?.id ?? "",
+      name: sessionUser?.username ?? "",
+      role: "",
+      color: MY_NOTE_COLOR,
+    }),
+    [sessionUser?.id, sessionUser?.username],
+  );
   const [notes, setNotes] = useState<NoteMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState("");
@@ -3274,9 +3281,6 @@ export function NotesModal({
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          authorId: ME.id,
-          authorName: ME.name,
-          authorRole: ME.role,
           authorColor: ME.color,
           content,
           replyToId: replyTo?.id,
@@ -3313,9 +3317,9 @@ export function NotesModal({
     notes.forEach((n) => {
       if (!seen.has(n.author.id)) seen.set(n.author.id, n.author);
     });
-    if (!seen.has(ME.id)) seen.set(ME.id, ME);
+    if (ME.id && !seen.has(ME.id)) seen.set(ME.id, ME);
     return [...seen.values()];
-  }, [notes]);
+  }, [notes, ME]);
 
   const pinnedNotes = notes.filter((n) => n.isPinned);
   const grouped: { date: string; messages: NoteMessage[] }[] = [];
