@@ -87,6 +87,8 @@ export interface AssetValuationHost {
   uploadImages(id: string, files: File[]): Promise<unknown>;
   /** يقرأ صورة اللوحة؛ ‎src‎ مصدر الصورة المعروضة ليُرسل منها نسخة مصغّرة بدل تنزيل الأصل على الخادم. */
   readPlate(id: string, key: string, src?: string): Promise<AssetValuationPlateRead>;
+  /** اسم المشروع — يُضاف لاسم ملف «تصدير إكسل» بعد اسم الخيار المختار. */
+  projectName?: string;
   /** يحوّل ملاحظة صوتية إلى نص (Gemini على الخادم). بدونها لا يظهر التحويل في بطاقة الملاحظة الصوتية. */
   transcribeVoice?(id: string, clip: { key: string; src: string }): Promise<AssetValuationVoiceTranscript>;
   updateAsset(id: string, change: { name?: string; folder?: string }): Promise<unknown>;

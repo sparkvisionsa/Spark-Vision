@@ -12,9 +12,12 @@ function shouldUseTurboPack() {
     .trim()
     .toLowerCase();
 
+  // Turbopack is the default everywhere, Windows included: it compiles only the
+  // modules a request actually reaches (Webpack compiles every lazy section of the
+  // /w workspace route up front: ~4.5 min and 5+ GB on this project), and it keeps
+  // its cache instead of being restarted for memory. FRONTEND_DEV_BUNDLER=webpack
+  // switches back if a Turbopack-specific issue appears.
   if (selectedBundler === "webpack") return false;
-  if (selectedBundler === "turbopack") return true;
-  if (process.platform === "win32") return false;
   return true;
 }
 
@@ -30,10 +33,14 @@ function shouldWarmRoutes(useTurboPack) {
   if (process.env.FRONTEND_DEV_WARM_ROUTES != null) {
     return parseBooleanEnv(process.env.FRONTEND_DEV_WARM_ROUTES, true);
   }
-  // Large workspace bundles can block the first browser request for a long time
-  // during warmup. Keep dev startup responsive unless warmup is explicitly enabled.
-  return false;
+  // Turbopack: compiling the shared workspace route once at startup means the
+  // first click in the browser is served from cache. Webpack would compile the
+  // whole workspace here and block the first request, so it stays opt-in there.
+  return useTurboPack;
 }
+
+/** Every workspace URL renders the single /w/[[...slug]] route: warming it once covers them all. */
+const TURBOPACK_WARM_ROUTES = ["/w/vt", "/"];
 
 const REWRITE_WARM_ROUTE_MAP = new Map([
   ["/value-tech", "/w/vt"],
@@ -66,8 +73,9 @@ const DEFAULT_WARM_ROUTES = [
   "/profile",
 ];
 
-function parseWarmRoutes() {
-  const raw = (process.env.FRONTEND_DEV_WARM_LIST ?? DEFAULT_WARM_ROUTES.join(","))
+function parseWarmRoutes(useTurboPack) {
+  const defaults = useTurboPack ? TURBOPACK_WARM_ROUTES : DEFAULT_WARM_ROUTES;
+  const raw = (process.env.FRONTEND_DEV_WARM_LIST ?? defaults.join(","))
     .trim();
   if (!raw) return [];
   const routes = raw
@@ -172,7 +180,7 @@ async function warmRoutes(port, useTurboPack) {
     return;
   }
 
-  const routes = parseWarmRoutes();
+  const routes = parseWarmRoutes(useTurboPack);
   if (!routes.length) {
     return;
   }

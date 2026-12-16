@@ -44,6 +44,24 @@ html = html[:i] + TPL_MENU + html[j:]
 # زر «صورة للتقرير» بجانب «تصدير إكسل» (report_image_patch.py)
 from report_image_patch import patch_markup as _rpt_markup
 html = _rpt_markup(html)
+# «تصدير بيانات الأصول فقط» أول خيار في قائمة «تصدير إكسل» (export_data_patch.py)
+from export_data_patch import patch_markup as _export_data_markup
+html = _export_data_markup(html)
+# «تصدير الأصول مع القيمة النهائية» ثاني خيار في القائمة (export_value_patch.py)
+from export_value_patch import patch_markup as _export_value_markup
+html = _export_value_markup(html)
+# «تصدير الأصول وأسلوب التقييم» ثالث خيار في القائمة (method_patch.py)
+from method_patch import patch_markup as _method_markup
+html = _method_markup(html)
+# «تصدير الأصول مع الأسلوب (عدة أوراق)» رابع خيار + تسمية الثاني والثالث (method_sheets_patch.py)
+from method_sheets_patch import patch_markup as _method_sheets_markup
+html = _method_sheets_markup(html)
+# حذف خيارات التصدير القديمة الثلاثة من القائمة (export_menu_patch.py)
+from export_menu_patch import patch_markup as _export_menu_markup
+html = _export_menu_markup(html)
+# وصف خيارات التصدير: «أسلوب التكلفة في ورقة مستقلة» (valuation_ux_patch.py)
+from valuation_ux_patch import patch_markup as _ux_markup
+html = _ux_markup(html)
 rep("<span>البيانات تُحفظ تلقائيًا في هذا المتصفح</span>", "<span>البيانات والصور مرتبطة بتبويب «الأصول» · احفظ بـ <kbd>Ctrl</kbd>+<kbd>S</kbd></span>")
 # بطاقة لوحة البيانات: صورة اللوحة المعيّنة أيقونة مصغّرة بجانب اسمها، والبيانات المقروءة تملأ البطاقة
 rep('<div class="pl-st" id="plateSt"></div>', '<div class="pl-row"><div class="pl-img-w" id="plateImgW"></div><div class="pl-st" id="plateSt"></div></div>')

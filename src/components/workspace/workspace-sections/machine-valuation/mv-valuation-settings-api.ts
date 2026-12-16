@@ -96,3 +96,61 @@ export function projectPartOf(settings: ValuationSettings): Record<string, unkno
   void _look;
   return rest as Record<string, unknown>;
 }
+
+/** اقتراح أشهر 5 أنواع لفئة جديدة بالذكاء الاصطناعي، مع أقرب قالب أعمدة لها. */
+export interface ValuationTypeSuggestion {
+  engine: "ai" | "none";
+  types: string[];
+  template: string | null;
+}
+
+export async function suggestValuationTypes(
+  category: string,
+  templates: Array<{ id: string; name: string }>,
+  signal?: AbortSignal,
+): Promise<ValuationTypeSuggestion> {
+  const response = await fetch(toApiUrl(`${URL_PATH}/suggest-types`), {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category, templates }),
+    signal,
+  });
+  const body = (await response.json().catch(() => ({}))) as Partial<ValuationTypeSuggestion> & { message?: string };
+  if (!response.ok) throw new Error(body.message || "تعذّر اقتراح الأنواع الآن.");
+  return {
+    engine: body.engine === "ai" ? "ai" : "none",
+    types: Array.isArray(body.types) ? body.types.filter((t): t is string => typeof t === "string" && !!t.trim()) : [],
+    template: typeof body.template === "string" ? body.template : null,
+  };
+}
+
+/** اقتراح أشهر 5 فئات غير موجودة، وفي كل منها أشهر 5 أنواع، مع أقرب قالب أعمدة لكل فئة. */
+export interface ValuationCategorySuggestion {
+  engine: "ai" | "none";
+  categories: Array<{ name: string; types: string[]; template: string | null }>;
+}
+
+export async function suggestValuationCategories(
+  existing: Array<{ name: string; types: string[] }>,
+  templates: Array<{ id: string; name: string }>,
+): Promise<ValuationCategorySuggestion> {
+  const response = await fetch(toApiUrl(`${URL_PATH}/suggest-categories`), {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ existing, templates }),
+  });
+  const body = (await response.json().catch(() => ({}))) as Partial<ValuationCategorySuggestion> & { message?: string };
+  if (!response.ok) throw new Error(body.message || "تعذّر اقتراح الفئات الآن.");
+  const categories = (Array.isArray(body.categories) ? body.categories : [])
+    .map((c) => ({
+      name: typeof c?.name === "string" ? c.name.trim() : "",
+      types: Array.isArray(c?.types) ? c.types.filter((t): t is string => typeof t === "string" && !!t.trim()) : [],
+      template: typeof c?.template === "string" ? c.template : null,
+    }))
+    .filter((c) => c.name && c.types.length);
+  return { engine: body.engine === "ai" && categories.length ? "ai" : "none", categories };
+}

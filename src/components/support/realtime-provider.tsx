@@ -53,19 +53,55 @@ export function readResourceChange(event: Event): ResourceChange | null {
   };
 }
 
+type RealtimeEndpoint = {
+  /** Origin of the realtime server; undefined = this page's own origin (through the Next proxy). */
+  url: string | undefined;
+  transports: Array<"polling" | "websocket">;
+  /** A dev-only direct connection that may fall back to the proxied route. */
+  direct: boolean;
+};
+
 /**
- * WebSocket is used whenever the browser reaches the realtime server directly
- * (`NEXT_PUBLIC_REALTIME_URL`), or when the deployment says its own proxy can
- * carry upgrades (`NEXT_PUBLIC_REALTIME_TRANSPORT=websocket`). The connection
- * always starts on HTTP long-polling and upgrades, so a refused upgrade simply
- * leaves it on polling. Vercel's API proxy rejects upgrades: polling only there.
+ * In `next dev` the socket goes straight to the backend instead of through the
+ * Next rewrite proxy: held long-polls through the dev proxy are cut on every
+ * rebuild/restart ("xhr poll error", "socket hang up") and each one occupies
+ * one of the browser's six connections to the dev server, slowing page loads.
+ * The page's own hostname is reused (localhost ↔ 127.0.0.1 are different
+ * cookie sites) so the session cookie travels with the handshake.
  */
-function realtimeTransports(realtimeUrl: string | undefined): Array<"polling" | "websocket"> {
-  const preference = process.env.NEXT_PUBLIC_REALTIME_TRANSPORT?.trim().toLowerCase();
-  if (preference === "polling") return ["polling"];
-  if (preference === "websocket" || realtimeUrl) return ["polling", "websocket"];
-  return ["polling"];
+function devBackendOrigin(): string | undefined {
+  if (process.env.NODE_ENV !== "development" || typeof window === "undefined") return undefined;
+  if (process.env.NEXT_PUBLIC_REALTIME_DIRECT?.trim().toLowerCase() === "false") return undefined;
+  const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  let port = "5000";
+  try { if (configured) port = new URL(configured).port || port; } catch { /* keep default */ }
+  const { protocol, hostname, port: pagePort } = window.location;
+  if (pagePort === port) return undefined; // the page is already served by the backend
+  return `${protocol}//${hostname}:${port}`;
 }
+
+/**
+ * - `NEXT_PUBLIC_REALTIME_URL` set: direct connection to that server.
+ * - development: direct connection to the local backend (see `devBackendOrigin`).
+ * - otherwise: same origin through the deployment's proxy. Polling only, unless
+ *   the deployment says its proxy carries upgrades
+ *   (`NEXT_PUBLIC_REALTIME_TRANSPORT=websocket`). Vercel's proxy rejects them.
+ * A direct connection opens the WebSocket first and falls back to polling
+ * (`tryAllTransports`) when something in between refuses the upgrade.
+ */
+function resolveRealtimeEndpoint(): RealtimeEndpoint {
+  const preference = process.env.NEXT_PUBLIC_REALTIME_TRANSPORT?.trim().toLowerCase();
+  const configured = process.env.NEXT_PUBLIC_REALTIME_URL?.trim() || undefined;
+  const devDirect = configured ? undefined : devBackendOrigin();
+  const url = configured ?? devDirect;
+  if (preference === "polling") return { url, transports: ["polling"], direct: Boolean(devDirect) };
+  if (url) return { url, transports: ["websocket", "polling"], direct: Boolean(devDirect) };
+  if (preference === "websocket") return { url, transports: ["polling", "websocket"], direct: false };
+  return { url, transports: ["polling"], direct: false };
+}
+
+/** Direct dev attempts that may fail before switching to the proxied route for this page load. */
+const DIRECT_FAILURES_BEFORE_FALLBACK = 3;
 
 const RealtimeContext = createContext<{
   socket: Socket | null;
@@ -82,31 +118,75 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [transport, setTransport] = useState<RealtimeTransport>(null);
   useEffect(() => {
     if (!user) return;
-    const realtimeUrl = process.env.NEXT_PUBLIC_REALTIME_URL?.trim() || undefined;
-    const connection = io(realtimeUrl, {
-      path: "/api/realtime/socket.io", addTrailingSlash: false, withCredentials: true,
-      transports: realtimeTransports(realtimeUrl),
-      reconnectionDelay: 1000, reconnectionDelayMax: 10_000,
-    });
-    setSocket(connection);
+    let disposed = false;
+    let everConnected = false;
+    let endpoint = resolveRealtimeEndpoint();
+    let directFailures = 0;
+    let connection: Socket;
+    // Rejections by the server (expired session, kicked socket) are not retried by
+    // socket.io itself: refresh the session, then retry with a growing delay.
+    let rejoinAttempts = 0;
+    let rejoinTimer: ReturnType<typeof setTimeout> | undefined;
+
     const readTransport = () => {
       const name = connection.io.engine?.transport?.name;
       setTransport(name === "websocket" ? "websocket" : name === "polling" ? "polling" : null);
     };
-    let everConnected = false;
-    const reconnect = () => {
+    const onConnect = () => {
+      directFailures = 0;
+      rejoinAttempts = 0;
       setConnected(true);
       readTransport();
       connection.io.engine?.once("upgrade", readTransport);
-      // `first` lets listeners tell the page-load connection from a real reconnection
-      // (after which changes may have been missed).
-      window.dispatchEvent(new CustomEvent("sv:realtime-reconnected", { detail: { first: !everConnected } }));
+      // A recovered session got every missed event replayed by the server:
+      // nothing to refetch. Otherwise `first` lets listeners tell the page-load
+      // connection from a real reconnection (after which changes may have been missed).
+      if (!connection.recovered) {
+        window.dispatchEvent(new CustomEvent("sv:realtime-reconnected", { detail: { first: !everConnected } }));
+      }
       everConnected = true;
     };
-    const disconnect = (reason?: string) => {
+    const scheduleRejoin = () => {
+      if (disposed || rejoinTimer) return;
+      const delay = Math.min(30_000, 1000 * 2 ** rejoinAttempts) * (0.75 + Math.random() * 0.5);
+      rejoinAttempts += 1;
+      rejoinTimer = setTimeout(async () => {
+        rejoinTimer = undefined;
+        try { await authRefresh.current(); } catch { /* the next attempt retries */ }
+        if (!disposed && !connection.connected) connection.connect();
+      }, delay);
+    };
+    const onDisconnect = (reason: Socket.DisconnectReason) => {
       setConnected(false);
       setTransport(null);
-      if (reason === "io server disconnect") void authRefresh.current();
+      if (reason === "io server disconnect") scheduleRejoin();
+    };
+    const onConnectError = () => {
+      setConnected(false);
+      // `active` is false when the server's middleware refused the handshake
+      // (e.g. session expired); transport errors keep auto-reconnecting.
+      if (!connection.active) { scheduleRejoin(); return; }
+      if (endpoint.direct && !everConnected && ++directFailures === DIRECT_FAILURES_BEFORE_FALLBACK) {
+        void fallBackIfProxyWorks();
+      }
+    };
+    // A failing direct connection means either the backend is down (keep retrying
+    // it: it is the better route once up) or the browser cannot reach it directly
+    // (other host/port, CORS). Only in the second case does the proxied route answer.
+    const fallBackIfProxyWorks = async () => {
+      try {
+        const probe = await fetch(`/api/realtime/socket.io/?EIO=4&transport=polling&t=probe${Date.now()}`, {
+          credentials: "include", cache: "no-store",
+        });
+        if (disposed || connection.connected || !probe.ok) return;
+      } catch {
+        return;
+      }
+      console.info("[realtime] direct backend connection unavailable, using the proxied route");
+      endpoint = { url: undefined, transports: ["polling"], direct: false };
+      connection.removeAllListeners();
+      connection.disconnect();
+      open();
     };
 
     // Bursts (an autosave, a batch upload) become one event per resource/project,
@@ -132,14 +212,30 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         changes.clear(); timer = undefined;
       }, 400);
     };
-    connection.on("connect", reconnect).on("disconnect", disconnect).on("connect_error", () => setConnected(false)).on("resource:changed", changed);
+    const open = () => {
+      connection = io(endpoint.url, {
+        path: "/api/realtime/socket.io", addTrailingSlash: false, withCredentials: true,
+        transports: endpoint.transports,
+        // With WebSocket first, fall back to polling when a proxy/firewall refuses it.
+        tryAllTransports: endpoint.transports.length > 1,
+        reconnectionDelay: 1000, reconnectionDelayMax: 10_000, randomizationFactor: 0.5,
+        timeout: 15_000,
+      });
+      connection.on("connect", onConnect).on("disconnect", onDisconnect).on("connect_error", onConnectError).on("resource:changed", changed);
+      setSocket(connection);
+    };
+    open();
+
     const retry = () => { if (!connection.connected) connection.connect(); };
     window.addEventListener("online", retry);
     const visibility = () => { if (document.visibilityState === "visible") retry(); };
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      disposed = true;
+      connection.removeAllListeners();
       connection.disconnect(); setSocket(null); setConnected(false); setTransport(null);
       if (timer) clearTimeout(timer);
+      if (rejoinTimer) clearTimeout(rejoinTimer);
       window.removeEventListener("online", retry);
       document.removeEventListener("visibilitychange", visibility);
     };
@@ -198,7 +294,10 @@ export function useResourceRefresh(
       if (!resourceChangeMatches(detail, settings.current)) return;
       run(detail);
     };
-    const reconnected = () => run();
+    // The page-load connection follows the screen's own first load: nothing was missed.
+    const reconnected = (event: Event) => {
+      if ((event as CustomEvent<{ first?: boolean } | undefined>).detail?.first !== true) run();
+    };
     const visible = () => {
       if (document.visibilityState === "visible" && settings.current.onVisible !== false) run();
     };

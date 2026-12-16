@@ -32,6 +32,7 @@ import {
   type AssetValuationRegistry,
 } from "./asset-valuation/asset-valuation-host";
 import { normalizeValuationSettings } from "./asset-valuation/asset-valuation-defaults";
+import { ASSET_CONDITION_AR, dedupeAssetConditionList, matchAssetConditionOption } from "./mv-asset-condition";
 import {
   avMarkup,
   avStyles,
@@ -62,6 +63,8 @@ interface AssetValuationData {
   template: ValuationSettingsRecord | null;
   /** مشروع بلا إعدادات بعد: يبدأ بإعدادات المستخدم الافتراضية. */
   seeded: boolean;
+  /** حُذفت من قائمة «الحالة» خيارات مكررة؛ تُحفظ القائمة النظيفة في المشروع مرة واحدة. */
+  conditionsCleaned: boolean;
 }
 
 /** «✓ التقييم مكتمل» في قيمة ‎valuation‎ المرسلة للحفظ. */
@@ -126,8 +129,34 @@ function buildAssetValuationData(
       : null;
   // مشروع جديد (لا إعدادات له بعد) يبدأ بإعدادات المستخدم الافتراضية؛ بعدها تبقى نسخة المشروع مستقلة.
   const seeded = !own && Boolean(template?.settings);
-  const settings = own ?? (template?.settings ? projectPartOf(template.settings) : null);
-  return { project, settings, folders, assets, registry, template, seeded };
+  const rawSettings = own ?? (template?.settings ? projectPartOf(template.settings) : null);
+  const settings = withCleanConditions(rawSettings);
+  const conditionsCleaned = Boolean(own) && settings !== rawSettings;
+  // حالة الأصل القادمة من قاعدة البيانات (غالبًا إنجليزية مثل ‎poor‎) تُطابق خيارها الموجود في القائمة (‎رديء‎)
+  const condOptions = conditionNames(settings);
+  for (const asset of assets) asset.cond = matchAssetConditionOption(asset.cond, condOptions);
+  return { project, settings, folders, assets, registry, template, seeded, conditionsCleaned };
+}
+
+/** أسماء قائمة «الحالة» في إعدادات المشروع، أو القائمة الافتراضية. */
+function conditionNames(settings: Record<string, unknown> | null): string[] {
+  const list = settings?.CONDS;
+  const names = Array.isArray(list)
+    ? list.map((entry) => (Array.isArray(entry) && typeof entry[0] === "string" ? entry[0].trim() : "")).filter(Boolean)
+    : [];
+  return names.length ? names : Object.values(ASSET_CONDITION_AR);
+}
+
+/** يحذف من قائمة «الحالة» الخيارات المكررة التي أُضيفت سابقًا من قيم إنجليزية (مثل ‎poor‎ بجانب ‎رديء‎). */
+function withCleanConditions(settings: Record<string, unknown> | null): Record<string, unknown> | null {
+  const list = settings?.CONDS;
+  if (!settings || !Array.isArray(list)) return settings;
+  const valid = list.filter(
+    (entry): entry is [string, ...unknown[]] => Array.isArray(entry) && typeof entry[0] === "string",
+  );
+  if (valid.length !== list.length) return settings;
+  const clean = dedupeAssetConditionList(valid);
+  return clean.length === list.length ? settings : { ...settings, CONDS: clean };
 }
 
 /**
@@ -273,6 +302,11 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       applyValuationLook(data.template?.settings?.UI);
       if (data.project) data.project.assetValuationSettings = data.settings;
       void hostApi.saveSettings(data.settings).catch(() => undefined);
+    } else if (data.conditionsCleaned && data.settings) {
+      // قائمة «الحالة» كانت تحوي تكرارًا إنجليزيًا (مثل ‎poor‎ بجانب ‎رديء‎): تُحفظ القائمة النظيفة
+      data.conditionsCleaned = false;
+      if (data.project) data.project.assetValuationSettings = data.settings;
+      void trackWrite(() => hostApi.saveSettings(data.settings!)).catch(() => undefined);
     }
     shadow.innerHTML = pageHtml;
     // «بدون مجلد» والقيم الافتراضية المحفوظة (الحالة، القوائم، الأعمدة) تُعرض بلغة الواجهة وتُحفظ عربية
@@ -298,6 +332,8 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       dir: lang === "en" ? "ltr" : "rtl",
       // المسودات غير المحفوظة بلغة الواجهة؛ لا تختلط مسودة إنجليزية بالعربية
       draftKey: `mv:asset-valuation:${projectId}${lang === "en" ? ":en" : ""}`,
+      // اسم ملف «تصدير إكسل» = اسم الخيار + اسم المشروع
+      projectName: data.project?.name?.trim() ?? "",
       settings: vocab.toEn(data.settings),
       folders: data.folders.map(cityOf),
       assets: data.assets.map(assetToPage),

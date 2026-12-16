@@ -492,6 +492,42 @@ s = _rpt_engine(s)
 from voice_plate_patch import patch_engine as _voice_plate_engine
 s = _voice_plate_engine(s)
 
+# التراجع عن تطبيق بيانات اللوحة: «↶ تراجع» لكل قيمة و«↶ تراجع عن الكل» (ocr_undo_patch.py)
+from ocr_undo_patch import patch_engine as _ocr_undo_engine
+s = _ocr_undo_engine(s)
+
+# «تصدير بيانات الأصول فقط»: ورقة لكل فئة بلا أعمدة التقييم (export_data_patch.py)
+from export_data_patch import patch_engine as _export_data_engine
+s = _export_data_engine(s)
+
+# «تصدير الأصول مع القيمة النهائية»: نفس بيانات الأصول + التصفية % ورأي القيمة (export_value_patch.py)
+from export_value_patch import patch_engine as _export_value_engine
+s = _export_value_engine(s)
+
+# أسلوب التقييم الإجباري لكل أصل + أعمدة تكلفة موحّدة + «تصدير الأصول وأسلوب التقييم» (method_patch.py)
+from method_patch import patch_engine as _method_engine
+s = _method_engine(s)
+
+# «+ مقارن» يبدأ بقيم الأصل في الأعمدة المشتركة مع جدول المقارنات (comp_seed_patch.py)
+from comp_seed_patch import patch_engine as _comp_seed_engine
+s = _comp_seed_engine(s)
+
+# «تصدير الأصول مع الأسلوب (عدة أوراق)»: المقارنات في ورقة لكل فئة (method_sheets_patch.py)
+from method_sheets_patch import patch_engine as _method_sheets_engine
+s = _method_sheets_engine(s)
+
+# اسم ملف «تصدير إكسل» = اسم الخيار + اسم المشروع (export_name_patch.py)
+from export_name_patch import patch_engine as _export_name_engine
+s = _export_name_engine(s)
+
+# تعديل/حذف الأصل من القائمة، التنقل بين الحقول، لون التحديد، تجهيز الصور، شارة الأسلوب، ورقة «أسلوب التكلفة» (valuation_ux_patch.py)
+from valuation_ux_patch import patch_engine as _ux_engine
+s = _ux_engine(s)
+
+# بحث ذكي، Alt+↑↓ بين الأصول، Ctrl+D، تلميح القيمة، «قُيّم X من Y» (valuation_tools_patch.py)
+from valuation_tools_patch import patch_engine as _tools_engine
+s = _tools_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')

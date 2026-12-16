@@ -1610,7 +1610,7 @@ type ReportLayoutPrefs = {
   assetImagesUniformSize: boolean;
   /** ملء صفحة صور الأصول تلقائياً (أعمدة وصفوف ذكية). */
   assetImagesAutoLayout: boolean;
-  /** ملاءمة الصورة داخل إطارها: قص لملء الإطار / الصورة كاملة / تمطيط. */
+  /** ملاءمة الصورة داخل إطارها: قص لملء الإطار / الصورة كاملة / تمدد. */
   assetImagesFit: AssetPhotoFit;
   /** ترقيم صور الأصول. */
   assetImagesNumbered: boolean;

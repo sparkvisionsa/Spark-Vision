@@ -70,6 +70,7 @@ import type {
   MvProjectContact,
   MvInspectionAssignment,
   MvProjectLocation,
+  MvProjectReportData,
   MvProjectReportType,
   MvProjectStage,
   MvProjectWorkflowStatus,
@@ -124,6 +125,7 @@ import {
   normalizeReportDataModels,
   type MvReportDataModel,
 } from "./mv-report-data-models";
+import { applyReportDataModel } from "./mv-report-data-model-apply";
 import styles from "./mv-projects-dashboard.module.css";
 import { projectAssetFolderCount, projectProgressPctFromProject } from "./mv-simple-project-progress";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
@@ -1489,6 +1491,9 @@ export default function MvProjectsDashboard() {
   const [refreshingList, setRefreshingList] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  /** يمنع إنشاء مشروعين بضغطتين سريعتين قبل أن تتحدث الحالة. */
+  const creatingRef = useRef(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [companyOptions, setCompanyOptions] = useState<CompanyOptionRow[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState("");
   const [projectQuery, setProjectQuery] = useState(initialViewState.projectQuery);
@@ -1499,6 +1504,8 @@ export default function MvProjectsDashboard() {
   );
   const [projectTypeFilter, setProjectTypeFilter] = useState(initialViewState.projectType);
   const [reportDataModels, setReportDataModels] = useState<MvReportDataModel[]>([]);
+  /** نماذج بيانات التقرير وصلت (أو تعذّر جلبها فبقي النموذج الافتراضي) — يلزم لاختيار نموذج المشروع الجديد. */
+  const [reportDataModelsLoaded, setReportDataModelsLoaded] = useState(false);
   const [currentPage, setCurrentPage] = useState(initialViewState.currentPage);
   const [pageSize, setPageSize] = useState<MvProjectsPageSize>(initialViewState.pageSize);
   const [contactDataOpen, setContactDataOpen] = useState(false);
@@ -1691,30 +1698,63 @@ export default function MvProjectsDashboard() {
     };
   }, []);
 
-  /** أنواع المشاريع = نماذج بيانات التقرير الخاصة بالشركة (نفس مصدر صفحة بيانات التقرير). */
+  /**
+   * أنواع المشاريع = نماذج بيانات التقرير الخاصة بالشركة (نفس مصدر صفحة بيانات التقرير وبنفس مفتاح
+   * التخزين المؤقت): جلبها عند فتح «مشروع جديد» وعند الإنشاء يجعل صفحة بيانات التقرير تفتح فورًا بلا تحميل.
+   */
+  const loadReportDataModels = useCallback(
+    () =>
+      mvFetchJson<{ reportDefaults?: { reportDataModels?: unknown } }>(
+        "/api/company/report-defaults",
+        {},
+        {
+          cacheKey: "machine-valuation:report-preparers",
+          cacheTtlMs: 30_000,
+          retries: 1,
+          timeoutMs: 12_000,
+          trackLoading: false,
+        },
+      ).then((data) => normalizeReportDataModels(data?.reportDefaults?.reportDataModels)),
+    [],
+  );
   useEffect(() => {
     let cancelled = false;
-    mvFetchJson<{ reportDefaults?: { reportDataModels?: unknown } }>(
-      "/api/company/report-defaults",
-      {},
-      {
-        cacheKey: "machine-valuation:report-preparers",
-        cacheTtlMs: 30_000,
-        retries: 1,
-        timeoutMs: 12_000,
-        trackLoading: false,
-      },
-    )
-      .then((data) => {
-        if (!cancelled) setReportDataModels(normalizeReportDataModels(data?.reportDefaults?.reportDataModels));
+    loadReportDataModels()
+      .then((models) => {
+        if (!cancelled) setReportDataModels(models);
       })
       .catch(() => {
         if (!cancelled) setReportDataModels([]);
+      })
+      .finally(() => {
+        if (!cancelled) setReportDataModelsLoaded(true);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadReportDataModels]);
+  /** نماذج الاختيار في «مشروع جديد»: إن تعذّر الجلب يبقى النموذج الافتراضي للنظام. */
+  const createModels = useMemo(
+    () => (reportDataModels.length ? reportDataModels : reportDataModelsLoaded ? normalizeReportDataModels(null) : []),
+    [reportDataModels, reportDataModelsLoaded],
+  );
+  useEffect(() => {
+    setCreateError(null);
+    if (!createOpen) return;
+    // صفحة بيانات التقرير تُحمَّل مسبقًا أثناء كتابة الاسم، فيكون الانتقال بعد الإنشاء فوريًا.
+    void import("./mv-workflow-shell").catch(() => undefined);
+    void import("./mv-report-data-workspace").catch(() => undefined);
+    // تحديث النماذج عند فتح النافذة (من التخزين المؤقت إن كان حديثًا)
+    let cancelled = false;
+    loadReportDataModels()
+      .then((models) => {
+        if (!cancelled) setReportDataModels(models);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [createOpen, loadReportDataModels]);
 
   const projectTypes = useMemo<ProjectTypeChip[]>(
     () =>
@@ -1838,21 +1878,36 @@ export default function MvProjectsDashboard() {
     name: string,
     options?: {
       reportType: MvProjectReportType;
+      reportDataModelId?: string;
     },
   ) => {
+    const model = options?.reportDataModelId
+      ? createModels.find((row) => row.id === options.reportDataModelId)
+      : undefined;
+    if (!model) {
+      toast({ variant: "destructive", description: t("projects.create.modelRequired") });
+      return;
+    }
+    if (creatingRef.current) return;
+    let networkFailed = false;
     try {
+      creatingRef.current = true;
       setCreating(true);
+      // النموذج المختار يُرسل مع الإنشاء نفسه فيُحفظ في طلب واحد (لا PATCH ينتظره المستخدم).
+      const modelReportData = applyReportDataModel({}, model);
       const payload: {
         name: string;
         companyId?: string;
         reportType?: MvProjectReportType;
         locations?: MvProjectLocation[];
         contacts?: MvProjectContact[];
+        reportData?: MvProjectReportData;
       } = {
         name,
         reportType: options?.reportType ?? "simple",
         locations: [],
         contacts: [],
+        reportData: modelReportData,
       };
       if (user?.role === "super_admin") {
         const cid = selectedCompanyId.trim();
@@ -1862,16 +1917,43 @@ export default function MvProjectsDashboard() {
         }
         payload.companyId = cid;
       }
+      setCreateError(null);
+      // شبكة متوقفة لا تُبقي النافذة معلّقة بلا نهاية: بعد مهلة تظهر رسالة واضحة بدل مؤشر دائم.
       const response = await fetch("/api/mv/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify(payload),
+        signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(45_000) : undefined,
+      }).catch((error: unknown) => {
+        networkFailed = true;
+        throw error;
       });
       if (!response.ok) {
         throw new Error();
       }
-      const created = (await response.json()) as MvProject;
+      const raw = (await response.json()) as MvProject;
+      // ما يعرضه المشروع فورًا: النموذج المختار بحقوله فوق ما أعاده الخادم (والرقم المرجعي من الخادم).
+      const created: MvProject = {
+        ...raw,
+        reportData: applyReportDataModel({ ...modelReportData, ...(raw.reportData ?? {}) }, model),
+      };
+      // خادم لم يُحدَّث بعد لا يحفظ النموذج مع الإنشاء: يُحفظ في الخلفية بعد الانتقال دون انتظار،
+      // وصفحة بيانات التقرير تفتح على النموذج من التخزين المؤقت في الحالتين.
+      if (raw.reportData?.reportDataModelId !== model.id) {
+        void fetch(`/api/mv/projects/${created._id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ reportData: created.reportData }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error();
+          })
+          .catch(() => toast({ variant: "destructive", description: t("projects.create.modelSaveFailed") }));
+      }
+      // نماذج الشركة تُحدَّث في الخلفية (التخزين المؤقت حديث غالبًا منذ فتح النافذة).
+      void loadReportDataModels().catch(() => undefined);
       toast({ description: t("projects.toast.created") });
       invalidateMvApiCache("projects:");
       setProjects((prev) => {
@@ -1892,8 +1974,10 @@ export default function MvProjectsDashboard() {
       setAssetFoldersOpen(false);
       navigate(`/machine-valuation/${created._id}/workflow/report-data`);
     } catch {
-      toast({ variant: "destructive", description: t("errors.projects.createFailed") });
+      // الرسالة داخل النافذة (مع بقاء الاسم والنموذج) حتى يحاول المستخدم مرة أخرى بضغطة واحدة.
+      setCreateError(networkFailed ? t("projects.create.failedRetry") : t("errors.projects.createFailed"));
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };
@@ -3004,6 +3088,9 @@ export default function MvProjectsDashboard() {
         onOpenChange={setCreateOpen}
         variant="project"
         loading={creating}
+        errorMessage={createError}
+        models={createModels}
+        modelsLoading={!reportDataModelsLoaded}
         submitBlocked={
           !canCreateMvProject ||
           (user?.role === "super_admin" &&

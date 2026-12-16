@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -32,12 +32,20 @@ import {
   buildAggregateReportImages,
   buildAssetPages,
   createMeasureHost,
+  DEFAULT_HEADER_COLOR,
   defaultReportImageOptions,
+  densityOf,
+  groupColumnsByLabel,
+  isHexColor,
   loadEmbeddedFontCss,
+  REPORT_IMAGE_DENSITY,
+  REPORT_IMAGE_LIMITS,
+  sanitizeReportImageOptions,
   pageToPngBlob,
   thumbnailDataUrl,
   type RenderContext,
   type ReportImageApproach,
+  type ReportImageDensity,
   type ReportImageMode,
   type ReportImageOptions,
 } from "./mv-asset-report-image-render";
@@ -49,12 +57,23 @@ import {
 } from "./mv-asset-report-image-publish";
 
 type Scope = "current" | "folder" | "all";
-const PREFS_KEY = "mv:asset-report-image:v5";
+const PREFS_KEY = "mv:asset-report-image:v6";
+/** الإصدار السابق: تُنقل اختياراته كما هي، عدا الكثافة وعرض الأعمدة فتأخذ الافتراضي الجديد (مضغوط جدًا + ذكي). */
+const PREV_PREFS_KEY = "mv:asset-report-image:v5";
 
 function readPrefs(): { options: ReportImageOptions | null; scope: Scope } {
   try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "null") as { options?: ReportImageOptions; scope?: Scope } | null;
-    return { options: raw?.options ?? null, scope: raw?.scope ?? "all" };
+    type Stored = { options?: Partial<ReportImageOptions>; scope?: Scope } | null;
+    let raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "null") as Stored;
+    if (!raw) {
+      raw = JSON.parse(localStorage.getItem(PREV_PREFS_KEY) || "null") as Stored;
+      if (raw?.options) {
+        const options = { ...raw.options };
+        for (const key of ["cellPadY", "cellPadX", "lineHeight", "pagePadding", "sectionGap", "columnSizing"] as const) delete options[key];
+        raw = { ...raw, options };
+      }
+    }
+    return { options: (raw?.options as ReportImageOptions | undefined) ?? null, scope: raw?.scope ?? "all" };
   } catch {
     return { options: null, scope: "all" };
   }
@@ -62,15 +81,28 @@ function readPrefs(): { options: ReportImageOptions | null; scope: Scope } {
 
 function mergeOptions(base: ReportImageOptions, saved: ReportImageOptions | null): ReportImageOptions {
   if (!saved) return base;
-  return {
+  return sanitizeReportImageOptions({
     ...base,
     ...saved,
     show: { ...base.show, ...(saved.show ?? {}) },
     hideSpec: Array.isArray(saved.hideSpec) ? saved.hideSpec : base.hideSpec,
     hideMarket: Array.isArray(saved.hideMarket) ? saved.hideMarket : base.hideMarket,
     hideCost: Array.isArray(saved.hideCost) ? saved.hideCost : base.hideCost,
-  };
+  });
 }
+
+/** ألوان جاهزة لرأس الجداول؛ الأول هو الافتراضي. */
+const HEADER_COLORS: Array<{ value: string; ar: string; en: string }> = [
+  { value: DEFAULT_HEADER_COLOR, ar: "أزرق (افتراضي)", en: "Blue (default)" },
+  { value: "#1E3A5F", ar: "كحلي", en: "Navy" },
+  { value: "#0F766E", ar: "فيروزي", en: "Teal" },
+  { value: "#166534", ar: "أخضر", en: "Green" },
+  { value: "#7F1D1D", ar: "عنابي", en: "Maroon" },
+  { value: "#8A6A1F", ar: "ذهبي", en: "Gold" },
+  { value: "#5B21B6", ar: "بنفسجي", en: "Purple" },
+  { value: "#334155", ar: "رمادي داكن", en: "Slate" },
+  { value: "#111827", ar: "أسود", en: "Black" },
+];
 
 /* ───────── عناصر صغيرة ───────── */
 
@@ -195,6 +227,108 @@ function Chips({ items, hidden, onToggle, label }: {
   );
 }
 
+function Slider({ id, label, value, min, max, step = 1, onChange, format, disabled }: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (value: number) => void;
+  format?: (value: number) => string;
+  disabled?: boolean;
+}) {
+  return (
+    <div className={cn("mt-2", disabled && "opacity-40")}>
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={id} className="text-[11.5px] font-bold text-slate-600">
+          {label}
+        </label>
+        <output htmlFor={id} className="min-w-12 text-left text-[12px] font-black tabular-nums text-[#0C447C]" dir="ltr">
+          {format ? format(value) : `${value}px`}
+        </output>
+      </div>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="mt-0.5 h-2 w-full cursor-pointer accent-[#0C447C] disabled:cursor-not-allowed"
+      />
+    </div>
+  );
+}
+
+function SubHead({ children }: { children: ReactNode }) {
+  return <p className="mb-0.5 mt-3 border-t border-slate-100 pt-2.5 text-[11.5px] font-black text-slate-800 first:mt-0 first:border-t-0 first:pt-0">{children}</p>;
+}
+
+function HeaderColorPicker({ value, onChange, L }: {
+  value: string;
+  onChange: (value: string) => void;
+  L: (ar: string, en: string) => string;
+}) {
+  const current = value.toLowerCase();
+  const custom = !HEADER_COLORS.some((c) => c.value.toLowerCase() === current);
+  return (
+    <div>
+      <div role="radiogroup" aria-label={L("لون رأس الجداول", "Table header color")} className="flex flex-wrap items-center gap-1.5">
+        {HEADER_COLORS.map((c) => {
+          const on = c.value.toLowerCase() === current;
+          return (
+            <button
+              key={c.value}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={L(c.ar, c.en)}
+              title={L(c.ar, c.en)}
+              onClick={() => onChange(c.value)}
+              className={cn(
+                "grid h-7 w-7 place-items-center rounded-full ring-offset-2 transition hover:scale-110",
+                on ? "ring-2 ring-slate-900" : "ring-1 ring-black/10",
+              )}
+              style={{ background: c.value }}
+            >
+              {on ? <Check className="h-3.5 w-3.5 text-white drop-shadow" /> : null}
+            </button>
+          );
+        })}
+        <label
+          title={L("لون مخصص", "Custom color")}
+          className={cn(
+            "relative grid h-7 w-7 cursor-pointer place-items-center overflow-hidden rounded-full ring-offset-2 transition hover:scale-110",
+            custom ? "ring-2 ring-slate-900" : "ring-1 ring-black/10",
+          )}
+          style={{ background: custom ? value : "conic-gradient(#ef4444,#f59e0b,#22c55e,#06b6d4,#6366f1,#d946ef,#ef4444)" }}
+        >
+          {custom ? <Check className="h-3.5 w-3.5 text-white drop-shadow" /> : null}
+          <input
+            type="color"
+            value={value}
+            aria-label={L("لون مخصص", "Custom color")}
+            onChange={(e) => isHexColor(e.target.value) && onChange(e.target.value)}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
+        </label>
+      </div>
+      <div className="mt-1.5 flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+        <span className="inline-block h-3 w-8 rounded-sm" style={{ background: value }} />
+        <span dir="ltr" className="font-mono uppercase">{value}</span>
+        {current !== DEFAULT_HEADER_COLOR.toLowerCase() ? (
+          <button type="button" onClick={() => onChange(DEFAULT_HEADER_COLOR)} className="ms-auto text-[#0C447C] underline-offset-2 hover:underline">
+            {L("الأزرق الافتراضي", "Default blue")}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /* ───────── النافذة ───────── */
 
 export default function MvAssetReportImageDialog({
@@ -219,6 +353,9 @@ export default function MvAssetReportImageDialog({
   const [model, setModel] = useState<AssetReportModel | null>(null);
   const [scope, setScope] = useState<Scope>("all");
   const [options, setOptions] = useState<ReportImageOptions>(() => defaultReportImageOptions());
+  /** المعاينة تتبع الإعدادات دون أن تبطئ تحريك المنزلقات. */
+  const previewOptions = useDeferredValue(options);
+  const initialOptions = useRef(options);
   const [previewIdx, setPreviewIdx] = useState(0);
   const [font, setFont] = useState<string | null | undefined>(undefined);
   const [photos, setPhotos] = useState<Record<string, string | null>>({});
@@ -255,7 +392,8 @@ export default function MvAssetReportImageDialog({
   }, [open, projectId, source]);
 
   useEffect(() => {
-    if (!open) return;
+    // لا تُكتب القيم الافتراضية الأولى فوق التفضيلات المحفوظة قبل تحميلها
+    if (!open || options === initialOptions.current) return;
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify({ options, scope }));
     } catch {
@@ -392,20 +530,21 @@ export default function MvAssetReportImageDialog({
     const host = hostRef.current;
     if (!open || !box || !host || font === undefined) return;
     box.replaceChildren();
-    if (options.mode === "perAsset" && (!previewAsset || !previewAsset.complete)) {
+    const o = previewOptions;
+    if (o.mode === "perAsset" && (!previewAsset || !previewAsset.complete)) {
       setPageCount(0);
       return;
     }
-    if (options.mode === "combined" && !targets.length) {
+    if (o.mode === "combined" && !targets.length) {
       setPageCount(0);
       return;
     }
-    const ctx = ctxFor(options.mode === "perAsset" && options.show.photo && previewAsset ? photos[previewAsset.id] ?? null : null);
+    const ctx = ctxFor(o.mode === "perAsset" && o.show.photo && previewAsset ? photos[previewAsset.id] ?? null : null);
     if (!ctx) return;
-    const pages = options.mode === "combined"
-      ? buildAggregateReportImages(targets, ctx, options, host, photos)
-      : approachesFor(previewAsset!, options.approach).flatMap((m) =>
-          buildAssetPages(previewAsset!, m, ctx, options, host),
+    const pages = o.mode === "combined"
+      ? buildAggregateReportImages(targets, ctx, o, host, photos)
+      : approachesFor(previewAsset!, o.approach).flatMap((m) =>
+          buildAssetPages(previewAsset!, m, ctx, o, host),
         );
     const avail = Math.max(240, box.clientWidth - 2);
     for (const page of pages) {
@@ -423,12 +562,12 @@ export default function MvAssetReportImageDialog({
     }
     host.replaceChildren();
     setPageCount(pages.length);
-  }, [ctxFor, dir, font, open, options, photos, previewAsset, settingsCollapsed, targets]);
+  }, [ctxFor, dir, font, open, previewOptions, photos, previewAsset, settingsCollapsed, targets]);
 
   /* قوائم الأعمدة (اتحاد أعمدة الأصول المختارة) */
   const columnLists = useMemo(() => {
-    const uniq = (list: Array<{ key: string; label: string }>) =>
-      list.filter((c, i) => list.findIndex((q) => q.key === c.key) === i);
+    // عمود واحد لكل عنوان حتى لو تكرر بمعرّفين في إعدادات الفئات
+    const uniq = (list: Array<{ key: string; label: string }>) => groupColumnsByLabel(list);
     const spec = uniq(assets.flatMap((a) => a.spec.map((c) => ({ key: c.id, label: c.label }))));
     const H = model?.headers;
     const marketFixed = H
@@ -438,7 +577,7 @@ export default function MvAssetReportImageDialog({
           { key: "bid", label: H.bid },
         ]
       : [];
-    const marketCols = uniq(assets.flatMap((a) => a.market.cols.map((c) => ({ key: `c:${c.id}`, label: c.label }))));
+    const marketCols = assets.flatMap((a) => a.market.cols.map((c) => ({ key: `c:${c.id}`, label: c.label })));
     const marketEnd = H
       ? [
           { key: "sum", label: H.sum },
@@ -448,7 +587,7 @@ export default function MvAssetReportImageDialog({
         ]
       : [];
     const cost = uniq(assets.flatMap((a) => a.cost.cols.map((c) => ({ key: c.id, label: c.label }))));
-    return { spec, market: [...marketFixed, ...marketCols, ...marketEnd], cost };
+    return { spec, market: uniq([...marketFixed, ...marketCols, ...marketEnd]), cost };
   }, [assets, model]);
 
   // رسالة النتيجة السابقة لا تبقى بعد تغيير الاختيار
@@ -458,16 +597,26 @@ export default function MvAssetReportImageDialog({
   }, [options, scope]);
 
   const set = (patch: Partial<ReportImageOptions>) => setOptions((o) => ({ ...o, ...patch }));
-  const toggleIn = (key: "hideSpec" | "hideMarket" | "hideCost", value: string) =>
+  const toggleIn = (key: "hideSpec" | "hideMarket" | "hideCost", value: string, group: string[] = [value]) =>
     setOptions((o) => {
       const list = o[key];
-      if (key === "hideMarket" && (value === "price" || value === "bid")) {
-        const other = value === "price" ? "bid" : "price";
+      const hiding = !group.every((v) => list.includes(v));
+      if (key === "hideMarket" && hiding) {
         // يبقى عمود سعر واحد على الأقل
-        if (!list.includes(value) && list.includes(other)) return o;
+        if ((group.includes("price") && list.includes("bid")) || (group.includes("bid") && list.includes("price"))) return o;
       }
-      return { ...o, [key]: list.includes(value) ? list.filter((v) => v !== value) : [...list, value] };
+      return {
+        ...o,
+        [key]: hiding ? [...new Set([...list, ...group])] : list.filter((v) => !group.includes(v)),
+      };
     });
+  /** شرائح مجمّعة بالعنوان: تظهر مخفية فقط إذا أُخفيت كل معرّفاتها. */
+  const chipProps = (key: "hideSpec" | "hideMarket" | "hideCost", groups: Array<{ key: string; label: string; keys: string[] }>) => ({
+    items: groups,
+    hidden: groups.filter((g) => g.keys.every((k) => options[key].includes(k))).map((g) => g.key),
+    onToggle: (k: string) => toggleIn(key, k, groups.find((g) => g.key === k)?.keys ?? [k]),
+  });
+  const density = densityOf(options);
   const pctsHidden = options.hideMarket.includes("k:*");
 
   const inReport = assets.filter((a) => (counts.get(a.id) ?? 0) > 0).length;
@@ -814,17 +963,28 @@ export default function MvAssetReportImageDialog({
               collapsible
             >
               {options.show.spec ? (
-                <Chips label={L("بيانات الأصل", "Asset data")} items={columnLists.spec} hidden={options.hideSpec} onToggle={(k) => toggleIn("hideSpec", k)} />
+                <Chips label={L("بيانات الأصل", "Asset data")} {...chipProps("hideSpec", columnLists.spec)} />
               ) : null}
               {options.show.table && usesMarket ? (
                 <>
-                  <Chips label={L("جدول المقارنات", "Comparables table")} items={columnLists.market} hidden={options.hideMarket} onToggle={(k) => toggleIn("hideMarket", k)} />
-                  <div className="mt-1">
+                  <Chips label={L("جدول المقارنات", "Comparables table")} {...chipProps("hideMarket", columnLists.market)} />
+                  <div className="mt-1.5">
                     <Tick
-                      label={L("إظهار نسب التعديل % تحت القيم", "Show adjustment % under values")}
+                      label={L("إظهار نسب التعديل %", "Show adjustment %")}
                       checked={!pctsHidden}
                       onChange={() => toggleIn("hideMarket", "k:*")}
                     />
+                    <div className={cn("mb-1 mt-0.5", pctsHidden && "pointer-events-none opacity-40")}>
+                      <Segmented
+                        label={L("مكان نسبة التعديل", "Adjustment % placement")}
+                        value={options.pctPlacement}
+                        onChange={(v) => set({ pctPlacement: v })}
+                        options={[
+                          { value: "below", label: L("تحت القيمة", "Under value"), disabled: pctsHidden },
+                          { value: "column", label: L("عمود منفصل", "Separate column"), disabled: pctsHidden },
+                        ]}
+                      />
+                    </div>
                     <Tick
                       label={L("عرض نسب التعديل بالأسود", "Show adjustment percentages in black")}
                       checked={options.blackAdjustments}
@@ -835,74 +995,66 @@ export default function MvAssetReportImageDialog({
                 </>
               ) : null}
               {options.show.table && usesCost ? (
-                <Chips label={L("جدول التكلفة", "Cost table")} items={columnLists.cost} hidden={options.hideCost} onToggle={(k) => toggleIn("hideCost", k)} />
+                <Chips label={L("جدول التكلفة", "Cost table")} {...chipProps("hideCost", columnLists.cost)} />
               ) : null}
             </Group>
 
-            <Group
-              title={L("حجم الجداول واحتواء الخلايا", "Table size and cell fitting")}
-              hint={L(
-                "تحكم في عرض الأعمدة ومساحة الخلايا، مع منع النصوص والقيم الطويلة من الخروج خارج حدود الجدول.",
-                "Control column distribution and cell spacing while keeping long values inside the table.",
-              )}
-              collapsible
-            >
-              <Tick
-                label={L("احتواء القيم داخل الخلايا", "Keep values inside cells")}
-                checked={options.containCellValues}
-                onChange={(v) => set({ containCellValues: v })}
+            <Group title={L("ضغط المحتوى والمساحات", "Content density and spacing")} collapsible defaultOpen>
+              <Segmented<ReportImageDensity | "custom">
+                label={L("درجة الضغط", "Density")}
+                value={density ?? "custom"}
+                onChange={(v) => v !== "custom" && set({ ...REPORT_IMAGE_DENSITY[v] })}
+                options={[
+                  { value: "tight", label: L("مضغوط جدًا", "Tightest") },
+                  { value: "compact", label: L("مضغوط", "Compact") },
+                  { value: "normal", label: L("عادي", "Normal") },
+                  { value: "relaxed", label: L("مريح", "Relaxed") },
+                ]}
               />
-              <p className="mb-1 mt-2 text-[11.5px] font-bold text-slate-500">
-                {L("توزيع عرض الأعمدة", "Column width distribution")}
-              </p>
+              {!density ? <p className="mt-1 text-[11px] font-semibold text-slate-500">{L("قيم مخصصة", "Custom values")}</p> : null}
+
+              <SubHead>{L("مساحة الحقول", "Cell space")}</SubHead>
+              <Slider id="avr-pad-y" label={L("الحشوة الرأسية", "Vertical padding")} value={options.cellPadY} min={REPORT_IMAGE_LIMITS.cellPadY[0]} max={REPORT_IMAGE_LIMITS.cellPadY[1]} onChange={(v) => set({ cellPadY: v })} />
+              <Slider id="avr-pad-x" label={L("الحشوة الأفقية", "Horizontal padding")} value={options.cellPadX} min={REPORT_IMAGE_LIMITS.cellPadX[0]} max={REPORT_IMAGE_LIMITS.cellPadX[1]} onChange={(v) => set({ cellPadX: v })} />
+              <Slider id="avr-lh" label={L("ارتفاع السطر", "Line height")} value={options.lineHeight} min={REPORT_IMAGE_LIMITS.lineHeight[0]} max={REPORT_IMAGE_LIMITS.lineHeight[1]} step={5} format={(v) => (v / 100).toFixed(2)} onChange={(v) => set({ lineHeight: v })} />
+              <Slider id="avr-table-scale" label={L("حجم خط الجداول", "Table font size")} value={options.tableScale} min={REPORT_IMAGE_LIMITS.tableScale[0]} max={REPORT_IMAGE_LIMITS.tableScale[1]} step={5} format={(v) => `${v}%`} onChange={(v) => set({ tableScale: v })} />
+              <div className="mt-2.5">
+                <Tick label={L("احتواء القيم داخل الحقول", "Keep values inside cells")} checked={options.containCellValues} onChange={(v) => set({ containCellValues: v })} />
+              </div>
+              <p className="mb-1 mt-1.5 text-[11.5px] font-bold text-slate-600">{L("عرض الأعمدة", "Column widths")}</p>
               <Segmented
-                label={L("توزيع عرض الأعمدة", "Column width distribution")}
+                label={L("عرض الأعمدة", "Column widths")}
                 value={options.columnSizing}
                 onChange={(v) => set({ columnSizing: v })}
                 options={[
+                  { value: "smart", label: L("ذكي", "Smart") },
                   { value: "balanced", label: L("متساوية", "Balanced") },
                   { value: "content", label: L("حسب المحتوى", "Fit content") },
                 ]}
               />
-              <div className="mt-3 flex items-center justify-between gap-3">
-                <label htmlFor="avr-table-width" className="text-[11.5px] font-bold text-slate-500">
-                  {L("عرض الجدول داخل الصورة", "Table width in the image")}
-                </label>
-                <output htmlFor="avr-table-width" className="min-w-12 text-left text-[12px] font-black tabular-nums text-[#0C447C]">
-                  {options.tableWidthPercent}%
-                </output>
-              </div>
-              <input
-                id="avr-table-width"
-                type="range"
-                min={60}
-                max={100}
-                step={5}
-                value={options.tableWidthPercent}
-                onChange={(e) => set({ tableWidthPercent: Number(e.target.value) })}
-                className="mt-1 h-2 w-full cursor-pointer accent-[#0C447C]"
+
+              <SubHead>{L("مساحة الصورة", "Image space")}</SubHead>
+              <Slider id="avr-page-pad" label={L("هامش الصورة", "Image margin")} value={options.pagePadding} min={REPORT_IMAGE_LIMITS.pagePadding[0]} max={REPORT_IMAGE_LIMITS.pagePadding[1]} step={2} onChange={(v) => set({ pagePadding: v })} />
+              <Slider id="avr-gap" label={L("المسافة بين الجداول", "Space between tables")} value={options.sectionGap} min={REPORT_IMAGE_LIMITS.sectionGap[0]} max={REPORT_IMAGE_LIMITS.sectionGap[1]} onChange={(v) => set({ sectionGap: v })} />
+              <Slider id="avr-table-width" label={L("عرض الجدول داخل الصورة", "Table width in the image")} value={options.tableWidthPercent} min={REPORT_IMAGE_LIMITS.tableWidthPercent[0]} max={REPORT_IMAGE_LIMITS.tableWidthPercent[1]} step={5} format={(v) => `${v}%`} onChange={(v) => set({ tableWidthPercent: v })} />
+              <Slider
+                id="avr-photo"
+                label={options.show.photo ? L("حجم صورة الأصل", "Asset photo size") : L("حجم صورة الأصل (فعّل «صورة الأصل»)", "Asset photo size (enable “Asset photo”)")}
+                value={options.photoScale}
+                min={REPORT_IMAGE_LIMITS.photoScale[0]}
+                max={REPORT_IMAGE_LIMITS.photoScale[1]}
+                step={10}
+                format={(v) => `${v}%`}
+                disabled={!options.show.photo}
+                onChange={(v) => set({ photoScale: v })}
               />
-              <div className="mt-3 flex items-center justify-between gap-3">
-                <label htmlFor="avr-table-scale" className="text-[11.5px] font-bold text-slate-500">
-                  {L("حجم الخلايا والمسافات", "Cell size and spacing")}
-                </label>
-                <output htmlFor="avr-table-scale" className="min-w-12 text-left text-[12px] font-black tabular-nums text-[#0C447C]">
-                  {options.tableScale}%
-                </output>
-              </div>
-              <input
-                id="avr-table-scale"
-                type="range"
-                min={70}
-                max={130}
-                step={5}
-                value={options.tableScale}
-                onChange={(e) => set({ tableScale: Number(e.target.value) })}
-                className="mt-1 h-2 w-full cursor-pointer accent-[#0C447C]"
-              />
-              <div className="mt-1 flex justify-between text-[10.5px] font-semibold text-slate-400">
-                <span>{L("مضغوط", "Compact")}</span>
-                <span>{L("واسع", "Spacious")}</span>
+            </Group>
+
+            <Group title={L("الألوان", "Colors")} collapsible defaultOpen>
+              <p className="mb-1.5 text-[11.5px] font-bold text-slate-600">{L("لون رأس الجداول والترويسة", "Table header color")}</p>
+              <HeaderColorPicker value={options.headerColor} onChange={(headerColor) => set({ headerColor })} L={L} />
+              <div className="mt-2.5 border-t border-slate-100 pt-1.5">
+                <Tick label={L("تظليل الصفوف بالرمادي بالتناوب", "Gray alternate-row shading")} checked={options.zebra} onChange={(v) => set({ zebra: v })} />
               </div>
             </Group>
 

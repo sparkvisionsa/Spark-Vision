@@ -52,6 +52,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { PicAsset, PicAssetImage, PicAssetVoiceNote } from "./types";
 import { getMvT, readMvLanguage, useMvI18n, type MvT } from "./mv-i18n";
+import { assetConditionKey } from "./mv-asset-condition";
 
 function createNumberFormatter(isArabic: boolean) {
   return new Intl.NumberFormat(isArabic ? "ar-SA" : "en-US");
@@ -659,7 +660,11 @@ export function MvPicAssetPanel({
                 <div className="space-y-3">
                   <LongTextField
                     label={t("assetImages.picPanel.fields.condition")}
-                    value={asset.condition}
+                    value={(() => {
+                      // مفتاح إنجليزي (‎poor‎) يُعرض بلغة الواجهة؛ الحالة المخصّصة تبقى كما هي
+                      const key = assetConditionKey(asset.condition);
+                      return key ? t(`projects.assetTable.condition.${key}`) : asset.condition;
+                    })()}
                     placeholder={t("assetImages.picPanel.placeholders.noCondition")}
                     notAvailable={notAvailable}
                   />

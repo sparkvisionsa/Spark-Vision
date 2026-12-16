@@ -39,7 +39,8 @@ const hlIn=(k,d)=>{const v=hlv(k,d);return `<input class="sph hl-in" data-hlk="$
 let XH={};const XCOL=[["opr",__L("رأي قيمة الوحدة")],["tot",__L("رأي القيمة النهائية")]];
 const applyXH=()=>{const b=$("specs");if(b)XCOL.forEach(([k])=>b.classList.toggle("xh-"+k,!!XH[k]))};
 const xEye=k=>`<span class="thbs"><button type="button" class="thb" data-xhide="${k}" title="${__L("إخفاء العمود")}" aria-label="${__L("إخفاء العمود")}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0112 6c6.5 0 10 6 10 6a17 17 0 01-3.1 3.9M6.6 6.6C3.8 8.3 2 12 2 12s3.5 6 10 6c1.7 0 3.2-.4 4.5-1"/></svg></button></span>`;
-const setObj=()=>({v:1,T2:1,TV:2,CCV:5,CCOLS,CONDS,TYPES,MCO,CATS,HL,XH});
+let CST=null;const CSTK=["cScrap","cFunc","cEcon","cDis","useF","rnd"];
+const setObj=()=>({v:1,T2:1,TV:2,CCV:5,CCOLS,CONDS,TYPES,MCO,CATS,HL,XH,CST});
 function writeLocal(){if(noPersist)return;try{const dr={};A.forEach(a=>{if(a.id&&isDirty(a))dr[a.id]=a.draft});localStorage.setItem(DK,JSON.stringify({cur:A[cur]&&A[cur].id,cityF,drafts:dr}))}catch(e){}}
 function pushSettings(){if(noPersist)return;const st=JSON.stringify(setObj());if(st===lastSet)return;clearTimeout(setT);
   setT=setTimeout(()=>{const now=JSON.stringify(setObj());HOST.saveSettings(JSON.parse(now)).then(()=>{lastSet=now}).catch(()=>{toast(__L("تعذّر حفظ إعدادات التقييم في المشروع"))})},900)}
@@ -104,7 +105,7 @@ function restore(){const s=HOST.settings&&HOST.settings.v===1?HOST.settings:null
   if(s){
   if(s.XH&&typeof s.XH==="object")XCOL.forEach(([k])=>{if(s.XH[k])XH[k]=true});
   if(s.HL&&typeof s.HL==="object"&&!Array.isArray(s.HL))HL=Object.fromEntries(Object.entries(s.HL).filter(([k,v])=>typeof v==="string"&&v.trim()));
-  if(Array.isArray(s.CONDS)&&s.CONDS.length)CONDS.splice(0,CONDS.length,...s.CONDS);
+  if(Array.isArray(s.CONDS)&&s.CONDS.length)CONDS.splice(0,CONDS.length,...s.CONDS);if(s.CST&&typeof s.CST==="object")CST=cstOf(s.CST);
   if(Array.isArray(s.CITIES))CITIES.splice(0,CITIES.length,...s.CITIES);
   extra=s.extra||[];if(s.T2&&Array.isArray(s.TYPES)&&s.TYPES.length){TYPES=s.TYPES.filter(t=>t&&t.id&&Array.isArray(t.cols)).map(t=>({id:String(t.id),name:String(t.name||__L("نوع")),alist:Array.isArray(t.alist)?t.alist.map(String).filter(Boolean):undefined,cols:t.cols.filter(f=>f&&f.id).map(f=>Object.assign({id:String(f.id),label:String(f.label||__L("عمود")),kl:f.kl||null,base:!!f.base,hidden:!!f.hidden,cmp:!!f.cmp,nok:f.nok===undefined?NOK_DEF.includes(String(f.id)):!!f.nok,mch:f.mch===undefined?MCH_DEF.includes(String(f.id)):!!f.mch,mco:!!f.mco},f.kind?{kind:f.kind}:{})),trash:(Array.isArray(t.trash)?t.trash:[]).filter(f=>f&&f.id).map(f=>Object.assign({id:String(f.id),label:String(f.label||__L("عمود")),kl:f.kl||null,base:false,hidden:false,cmp:!!f.cmp,nok:!!f.nok,mco:!!f.mco},f.kind?{kind:f.kind}:{}))}))}
   else if(Array.isArray(s.TYPES)){s.TYPES.forEach(t=>{if(t&&t.id&&!BUILTIN.includes(t.id))TYPES.push(fromTemplate("general",String(t.id),String(t.name||__L("نوع"))))})}
@@ -130,7 +131,7 @@ function restore(){const s=HOST.settings&&HOST.settings.v===1?HOST.settings:null
   if(!CITIES.length)A.forEach(a=>{if(!CITIES.includes(a.city))CITIES.push(a.city)});
   cityF=L.cityF&&(L.cityF==="all"||CITIES.includes(L.cityF))?L.cityF:"all";
   const ci=A.findIndex(a=>a.id===L.cur);cur=ci>=0?ci:Math.max(0,A.findIndex(inScope));
-  lastSet=JSON.stringify(setObj())}
+  mInferAll();lastSet=JSON.stringify(setObj())}
 function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;b.classList.remove("armed");clearTimeout(b._t);fn();return}
   b.dataset.armed=1;b.classList.add("armed");toast(__L("اضغط مرة أخرى للتأكيد"));b._t=setTimeout(()=>{delete b.dataset.armed;b.classList.remove("armed")},3000)}
 const d=()=>A[cur].draft||(A[cur].draft=structuredClone(A[cur].saved));
@@ -146,7 +147,7 @@ function renderList(){
   {
     items.forEach(([a,i],k)=>{
       const p=score(a.saved);
-      if(q&&!a.name.includes(q))return;
+      if(q&&!uxFind(a,q))return;
       if(filter==="done"&&p<100)return;if(filter==="todo"&&p===100)return;
       const li=document.createElement("li");
       li.innerHTML=`<button class="asset" data-i="${i}" aria-current="${i===cur}"><span><span class="nm"><span class="sn">${String(k+1).padStart(2,"0")}</span><span class="nt"></span></span><span class="ct">${a.sel.size}/${a.n}${cityF==="all"?' · <span class="cf"></span>':''}${isDirty(a)?__L(' · <span class="dirty">غير محفوظ</span>'):''}${(a.draft||a.saved).val&&(a.draft||a.saved).val.done?__L(' · <span class="vd-ok">التقييم مكتمل</span>'):''}</span></span><span class="ring ${p===100?'full':''}" style="--p:${p}" aria-label="${__L("اكتمال")} ${p}%"></span></button>`;
@@ -259,7 +260,7 @@ function renderData(){
   BODY.classList.toggle("is-dirty",isDirty(a));$("footNote").innerHTML=isDirty(a)?__L('<span class="dirty">تغييرات غير محفوظة</span> · <kbd>Ctrl</kbd>+<kbd>S</kbd> حفظ'):__L('كل التغييرات محفوظة · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> للحفظ والتالي');
   persist();
 }
-function touch(){renderData();renderList()}
+function touch(){cstSync();renderData();renderList()}
 // Valuation tab
 const num=v=>{const n=parseFloat(String(v??"").replace(/[,٬\s]/g,"").replace(/[٠-٩]/g,d=>__L("٠١٢٣٤٥٦٧٨٩").indexOf(d)));return isFinite(n)?n:null};
 const money=n=>n==null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2})+__L(" ريال");
@@ -280,14 +281,14 @@ const methodOf=x=>(x.val&&x.val.method)==="cost"?"cost":"market";
 function valOf(x){return methodOf(x)==="cost"?costOf(x):mktOf(x)}
 let vTab="market";try{vTab=localStorage.getItem("assetReview.vTab")==="cost"?"cost":"market"}catch(e){}
 const r2=n=>Math.round(n*100)/100;
-function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",factor:""};
+function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",factor:""};if(mChosen(x))vTab=x.val.method;
   $("vName").textContent=a.name;$("vCity").textContent=a.city;
   [["vPrice","price"],["vCount","count"],["vFactor","factor"]].forEach(([id,k])=>{if(SR.activeElement!==$(id))$(id).value=x.val[k]??""});
   $("vCount").placeholder=String(x.qty??1);
   const res=mktOf(x);$("vRes").textContent=money(res);
   renderCost(x);renderMC();updOpinion(x);
   {const dn=!!(x.val&&x.val.done),b=$("vDone");b.setAttribute("aria-pressed",dn);b.classList.toggle("on",dn);b.innerHTML=dn?__L("✓ التقييم مكتمل"):__L("○ التقييم غير مكتمل");b.title=dn?__L("اضغط لإرجاعه غير مكتمل"):__L("اضغط لتحديده مكتملًا")}
-  $("tMkt").setAttribute("aria-selected",vTab==="market");$("tCst").setAttribute("aria-selected",vTab==="cost");$("vMkt").hidden=vTab!=="market";$("vCst").hidden=vTab!=="cost";
+  $("tMkt").setAttribute("aria-selected",vTab==="market");$("tCst").setAttribute("aria-selected",vTab==="cost");paneSync(x);
   const p=num(x.val.price),c=num(x.val.count)??x.qty??1,f=x.val.useF?num(x.val.factor):null;
   $("vUseF").checked=!!x.val.useF;$("vFactorCell").hidden=!x.val.useF;$("vMktGrid").classList.toggle("f3",!!x.val.useF);
   $("vFormula").textContent=p==null?__L("أدخل القيمة لحساب النتيجة"):`${p.toLocaleString("en-US")} × ${c}${f==null?"":" − "+f+"%"}`;
@@ -333,16 +334,16 @@ function valOpinion(x){return opinionFor(x,methodOf(x))}
 function mcSync(x){const ar=adoptedRow(x);if(ar){const a=cadj(ar,colsOf(x));if(a!=null&&x.val.price!==String(r2(a)))x.val.price=String(r2(a))}updOpinion(x)}
 function opinionBase(x,m){const v=x.val||{};if(m==="cost"){const p=costParts(x);return p?p.unit:null}const ar=adoptedRow(x);return ar?cadj(ar,colsOf(x)):null}
 function opinionFor(x,m){const b=opinionBase(x,m);if(b==null)return null;const v=x.val||{},f=v.useF?pct(v.factor):null;return b*(1-(f||0)/100)}
-function updOpinion(x){x=x||d();const v=x.val||{},m=vTab;
+function updOpinion(x){x=x||d();const v=x.val||{},m=vTab,nom=!mChosen(x);
   {const sb=$("specs");if(sb)sb.classList.toggle("usef",!!v.useF);const cb=$("spUseF");if(cb)cb.checked=!!v.useF;const fi=$("spF");if(fi){if(SR.activeElement!==fi)fi.value=v.factor??"";const fn=num(fi.value);fi.closest("td").classList.toggle("neg",fn!=null&&fn>0)}
    const rn=v.rnd!==false;sb&&sb.classList.toggle("rnd",rn);const rc=$("spRnd");if(rc)rc.checked=rn;
-   {const tt=$("spTot");if(tt){const o=opinionFor(x,m),q=num(x.qty)??1;if(o==null){tt.textContent="—";tt.classList.add("muted")}else{const u=rn?Math.trunc(o+1e-9):Math.round(o*100)/100,t=Math.round(u*q*100)/100;tt.textContent=rn?fmtN(t):t.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});tt.classList.remove("muted");tt.closest("td").title=`${fmtN(u)} × ${q}`}}}
-   const opr=$("spOpR");if(opr){const o=opinionFor(x,m);opr.textContent=o==null?"—":rn?fmtN(Math.trunc(o+1e-9)):(Math.round(o*100)/100).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});opr.classList.toggle("muted",o==null)}
-   const op=$("spOp");if(op){const o=opinionFor(x,m);op.textContent=o==null?"—":(Math.round(o*100)/100).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});op.classList.toggle("muted",o==null);op.closest("td").title=o==null?(m==="cost"?__L("أكمل بيانات أسلوب التكلفة"):__L("اعتمد مقارنًا من جدول المقارنات (✓)")):money(o)}}
+   {const tt=$("spTot");if(tt){const o=nom?null:opinionFor(x,m),q=num(x.qty)??1;if(o==null){tt.textContent="—";tt.classList.add("muted")}else{const u=rn?Math.trunc(o+1e-9):Math.round(o*100)/100,t=Math.round(u*q*100)/100;tt.textContent=rn?fmtN(t):t.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});tt.classList.remove("muted");tt.closest("td").title=`${fmtN(u)} × ${q}`}}}
+   const opr=$("spOpR");if(opr){const o=nom?null:opinionFor(x,m);opr.textContent=o==null?"—":rn?fmtN(Math.trunc(o+1e-9)):(Math.round(o*100)/100).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});opr.classList.toggle("muted",o==null)}
+   const op=$("spOp");if(op){const o=nom?null:opinionFor(x,m);op.textContent=o==null?"—":(Math.round(o*100)/100).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});op.classList.toggle("muted",o==null);op.closest("td").title=o==null?(m==="cost"?__L("أكمل بيانات أسلوب التكلفة"):__L("اعتمد مقارنًا من جدول المقارنات (✓)")):money(o)}}
   if($("vOp")){$("vopUse").checked=!!v.useF;$("vopFCell").hidden=!v.useF;$("vOp").classList.toggle("f",!!v.useF);
     const fi=$("vopF");if(SR.activeElement!==fi)fi.value=v.factor??"";const fn=num(fi.value);$("vopFCell").classList.toggle("neg",fn!=null&&fn>0);
     $("vopBaseL").textContent=m==="cost"?__L("قيمة الوحدة (أسلوب التكلفة)"):adoptedRow(x)?__L("قيمة الوحدة (المقارن المعتمد)"):__L("قيمة الوحدة (أسلوب السوق)");
-    const b=opinionBase(x,m);$("vopBase").textContent=b==null?"—":money(b);const o=opinionFor(x,m);$("vopVal").textContent=o==null?"—":money(o);$("vopVal").classList.toggle("muted",o==null)}
+    const b=opinionBase(x,m);$("vopBase").textContent=b==null?"—":money(b);const o=nom?null:opinionFor(x,m);$("vopVal").textContent=o==null?"—":money(o);$("vopVal").classList.toggle("muted",o==null)}
   const vp=$("vPrice");if(vp&&SR.activeElement!==vp)vp.value=(x.val||{}).price??"";const vr=$("vRes");if(vr)vr.textContent=money(mktOf(x))}
 // Custom always-visible horizontal scrollbar (RTL aware)
 function hbar(sc,bar){if(!sc||!bar)return;const th=bar.firstElementChild;
@@ -403,7 +404,11 @@ function mcFill(x){const box=$("mcBox"),rows=compsOf(x),sub=x.val.subj||{};
     if(r==="s")v=sub[el.dataset.f];else{const row=rows[+r];if(!row)return;v=(t==="v"||t==="k")?(((row.f||{})[el.dataset.f]||{})[t]):row[t]}
     v=v??"";if(el.value!==String(v))el.value=v});
   box.querySelectorAll("[data-h]").forEach(el=>{if(el===SR.activeElement)return;const f=CF.find(c=>c.id===el.dataset.h);if(!f)return;const v=el.dataset.hk==="label"?f.label:kLabel(f);if(el.value!==v)el.value=v})}
-function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market";if(box.hidden)return;
+// ---- مقارن جديد ببيانات الأصل (comp_seed_patch) ----
+// قيم الأصل في الأعمدة المشتركة مع جدول المقارنات (نفس ما يعرضه صف «الأصل محل التقييم»)
+function compSeed(x){const f={};colsOf(x).forEach(c=>{if(c.mco||c.kind==="atype")return;
+  const v=c.kind==="cond"?(x.cond!=null&&CONDS[x.cond]?CONDS[x.cond][0]:""):String((x.specs||{})[c.id]??"").trim();if(v)f[c.id]={v}});return f}
+function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChosen(d());if(box.hidden)return;
   const x=d(),rows=compsOf(x),sub=x.val.subj||(x.val.subj={});rows.forEach(r=>{if(!r.id)r.id=uid()});CF=colsOf(x);const TY=typeOf(x);
   const sig=[cur,TY.id,TY.name,CF.map(f=>f.nok?"n":"k").join(""),CF.map(f=>f.id+(f.kind==="cond"?"":String(x.specs[f.id]||""))).join(";"),x.cond,rows.map(r=>r.id).join(","),CF.map(f=>f.id).join(","),x.val.adoptId||""].join("|");
   if(!force&&box.innerHTML&&(mcLock||box.contains(SR.activeElement)||box.dataset.sig===sig)){if(box.dataset.sig===sig)mcFill(x);mcCalc();return}
@@ -418,7 +423,7 @@ function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market";if(box.
    :`<tr><td colspan="${N}" class="empty">${__L("لا توجد مقارنات لهذا الأصل بعد. أضف أول مقارن.")}</td></tr>`);
   box.innerHTML=`<div class="mc-h"><h3>${__L("جدول المقارنات والتسويات")}</h3><span class="mc-type">${__L("الفئة:")} <b>${esc(TY.name)}</b></span><div class="zgrp" role="group" aria-label="${__L("حجم جدول المقارنات")}"><button type="button" id="mcZo" title="${__L("تصغير الجدول")}" aria-label="${__L("تصغير الجدول")}" ${MCZ<=.4?"disabled":""}>−</button><span id="mcZv" title="${__L("انقر للرجوع إلى 100%")}" style="cursor:pointer">${Math.round(MCZ*100)}%</span><button type="button" id="mcZi" title="${__L("تكبير الجدول")}" aria-label="${__L("تكبير الجدول")}" ${MCZ>=1.4?"disabled":""}>+</button></div><button type="button" class="mini fitall${FITS.mc?" on":""}" id="mcZFit" title="${__L("عرض هذا الجدول كاملًا · يبقى مفعّلًا ويتكيّف تلقائيًا مع طي اللوحات · اضغط مرة أخرى للإلغاء")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>${__L("عرض كامل")}</button><span class="sp-opt mc-opt"><button type="button" class="mini" id="mcOptBtn" aria-haspopup="true" aria-expanded="${mcPopOpen}" title="${__L("أعمدة المقارنات")}" aria-label="${__L("أعمدة المقارنات")}">${__L("⚙ الأعمدة")}</button><div class="sp-pop mc-pop" id="mcPop"${mcPopOpen?"":" hidden"}><fieldset><legend>${__L("أعمدة السعر (أساسية)")}</legend><label class="spc"><input type="checkbox" data-mco="hp" ${MCO.hp?"":"checked"}><span>${__L("السعر المطلوب")}</span></label><label class="spc"><input type="checkbox" data-mco="hb" ${MCO.hb?"":"checked"}><span>${__L("السوم")}</span></label></fieldset><fieldset><legend>${__L("أعمدة خارج بيانات الأصل")}</legend><label class="spc"><input type="checkbox" data-mco="hd" ${MCO.hd?"":"checked"}><span>${__L("الوصف")}</span></label><label class="spc"><input type="checkbox" data-mco="hs" ${MCO.hs?"":"checked"}><span>${__L("المصدر")}</span></label><label class="spc"><input type="checkbox" data-mco="hu" ${MCO.hu?"":"checked"}><span>${__L("رابط المصدر")}</span></label></fieldset><fieldset><legend>${__L("أعمدة بيانات الأصل في المقارنات")}</legend>${typeOf(x).cols.filter(c=>!c.hidden&&c.kind!=="qty").map(c=>`<label class="spc"><input type="checkbox" data-mch="${esc(c.id)}" ${c.mch?"":"checked"}><span>${esc(c.label)}</span></label>`).join("")}</fieldset><p class="exp-n">${__L("إلغاء التحديد يخفي العمود من المقارنات فقط ويبقى في بيانات الأصل.")}</p></div></span><button type="button" class="mini" id="mcFit" title="${__L("ضبط عرض الأعمدة على محتواها · نقرتان على حد العمود لإرجاعه")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3M4 5v14M20 5v14"/></svg>${__L("احتواء")}</button><small>${__L("المعامل نسبة مئوية (+ أو −) تُطبَّق على سعر المقارن · الأعمدة مطابقة للبيانات الفنية للأصل")}</small></div>
    <div class="mc-wrap"><table class="mct"><thead><tr><th data-mk="n">${hlIn("mc:n","#")}</th><th data-mk="adopt" style="min-width:52px" title="${__L("المقارن المعتمد لرأي القيمة")}">${hlIn("mc:adopt",__L("معتمد"))}</th>${MCO.hd?"":`<th data-mk="desc" style="min-width:150px">${hlIn("mc:desc",__L("الوصف"))}</th>`}${MCO.hp?"":`<th data-mk="price" style="min-width:110px" title="${__L("السعر المعروض من البائع")}">${hlIn("mc:price",__L("السعر المطلوب"))}</th>`}${MCO.hb?"":`<th data-mk="bid" style="min-width:110px" title="${__L("آخر سوم (عرض شراء). إذا وُجد يُعتمد تلقائيًا")}">${hlIn("mc:bid",__L("السوم"))}</th>`}${fh}<th data-mk="sum" style="min-width:86px">${hlIn("mc:sum",__L("مجموع المعاملات"))}</th><th data-mk="after" style="min-width:112px">${hlIn("mc:after",__L("القيمة بعد التسويات"))}</th>${MCO.hs?"":`<th data-mk="src" style="min-width:110px">${hlIn("mc:src",__L("المصدر"))}</th>`}${MCO.hu?"":`<th data-mk="url" style="min-width:160px">${hlIn("mc:url",__L("رابط المصدر"))}</th>`}</tr></thead><tbody>${body}</tbody><tfoot id="mcFoot"></tfoot></table></div><datalist id="condList">${CONDS.map(c=>`<option value="${esc(c[0])}"></option>`).join("")}</datalist><div class="hbar" id="mcHBar" hidden><i></i></div>
-   <div class="mc-f"><button type="button" class="mini" id="mcAddR">${__L("+ مقارن")}</button>${rows.length?__L('<button type="button" class="mini mc-clr" id="mcClr">حذف كل المقارنات</button>'):""}<button type="button" class="mini" id="mcAddF" title="${__L("عمود يظهر في جدول المقارنات فقط")}">${__L("+ عمود")}</button><span class="mc-avg">${__L("متوسط القيم بعد التسويات:")} <b id="mcAvg">—</b></span><button type="button" class="mini ai" id="mcUse">${__L("استخدام كقيمة سوقية")}</button></div>`;
+   <div class="mc-f"><button type="button" class="mini" id="mcAddR">${__L("+ مقارن")}</button>${rows.length?__L('<button type="button" class="mini mc-clr" id="mcClr">حذف كل المقارنات</button>'):""}<button type="button" class="mini" id="mcAddF" title="${__L("عمود يظهر في جدول المقارنات فقط")}">${__L("+ عمود")}</button><button type="button" class="mini ai" id="mcUse">${__L("استخدام كقيمة سوقية")}</button></div>`;
   box.style.setProperty("--mz",MCZ);
   requestAnimationFrame(()=>hbar(box.querySelector(".mc-wrap"),$("mcHBar")));
   wireCols(box.querySelector(".mct"),"mc",["n","adp",...(MCO.hd?[]:["desc"]),...(MCO.hp?[]:["price"]),...(MCO.hb?[]:["bid"]),...CF.flatMap(f=>f.nok?[f.id+":v"]:[f.id+":v",f.id+":k"]),"sum","adj",...(MCO.hs?[]:["src"]),...(MCO.hu?[]:["url"])]);
@@ -446,7 +451,7 @@ function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market";if(box.
    if(b.id==="mcOptBtn"){mcPopOpen=!mcPopOpen;$("mcPop").hidden=!mcPopOpen;b.setAttribute("aria-expanded",mcPopOpen);return}
    if(b.id==="mcClr"){arm(b,()=>{rows.splice(0,rows.length);x.val.adoptId=null;renderMC(true);touch();toast(__L("تم حذف كل المقارنات"))});return}
    if(b.id==="mcFit"){fitCols(box.querySelector(".mct"),"mc");return}
-   if(b.id==="mcAddR"){rows.push({id:uid(),desc:"",price:"",bid:"",f:{},src:"",url:""});renderMC(true);touch();const tr=box.querySelectorAll("tbody tr");const lt=tr[tr.length-1];const f=lt&&lt.querySelector("input[data-t]");if(f)f.focus();return}
+   if(b.id==="mcAddR"){rows.push({id:uid(),desc:"",price:"",bid:"",f:compSeed(x),src:"",url:""});renderMC(true);touch();const tr=box.querySelectorAll("tbody tr");const lt=tr[tr.length-1];const f=lt&&lt.querySelector("input[data-t]");if(f)f.focus();return}
    if(b.id==="mcAddF"){const f={id:uid(),label:__L("عمود ")+(CF.length+1),kl:null,base:false,hidden:false,cmp:true,nok:true,mco:true};typeOf(x).cols.push(f);renderMC(true);persist();$("specs").dataset.sig="";renderSpecTable(x);const h=box.querySelector(`[data-h="${f.id}"][data-hk="label"]`);if(h){h.focus();h.select()}return}
    if(b.id==="mcUse"){const av=cavg(x);if(av==null)return;x.val.price=String(r2(av));touch();renderVal();toast(__L("تم وضع متوسط المقارنات كقيمة سوقية للوحدة"));return}
    if(b.dataset.mv!==undefined){const j=+b.dataset.mv,k=j+(+b.dataset.d);if(k<0||k>=CF.length)return;const tc=typeOf(x).cols,ia=tc.indexOf(CF[j]),ib=tc.indexOf(CF[k]);[tc[ia],tc[ib]]=[tc[ib],tc[ia]];renderMC(true);persist();$("specs").dataset.sig="";renderSpecTable(x);const nb=box.querySelector(`[data-mv="${k}"][data-d="${b.dataset.d}"]`);if(nb&&!nb.disabled)nb.focus();return}
@@ -485,9 +490,9 @@ function ccCell(c){switch(c.t){
   case"opr":return `<td class="spOp fin"><b data-copr="1">—</b></td>`;
   default:return `<td><input data-cu="${esc(c.id)}" placeholder="—" aria-label="${esc(c.label)}"></td>`}}
 function renderCostT(x){const box=$("cstBox");if(!box)return;const v=x.val||(x.val={}),cols=ccVis(x);
-  let agO=String(((v.ov||{}).age)??"").trim()!=="";{const ae0=SR.activeElement;if(ae0&&box.contains(ae0)&&ae0.dataset&&ae0.dataset.co==="age"&&box._agO!==undefined)agO=box._agO;box._agO=agO}const sig=JSON.stringify([agO,cols.map(c=>[c.id,c.label]),CGRP.map(g=>g[0]==="rnd"?v.rnd!==false:!!v[g[0]]),CCOLS.filter(c=>c.hidden).map(c=>c.id)]);
+  let agO=String(((v.ov||{}).age)??"").trim()!=="";{const ae0=SR.activeElement;if(ae0&&box.contains(ae0)&&ae0.dataset&&ae0.dataset.co==="age"&&box._agO!==undefined)agO=box._agO;box._agO=agO}const sig=JSON.stringify([agO,!!CST,(x.val||{}).method,cols.map(c=>[c.id,c.label]),CGRP.map(g=>g[0]==="rnd"?v.rnd!==false:!!v[g[0]]),CCOLS.filter(c=>c.hidden).map(c=>c.id)]);
   if(box.dataset.sig!==sig||!box.querySelector("table")){box.dataset.sig=sig;const hid=CCOLS.filter(c=>c.hidden);const w0=box.querySelector(".cst-wrap"),csl=w0?w0.scrollLeft:0,csn=scrSnap(box);box._scr=[csl,csn];const fa=SR.activeElement,fk=fa&&box.contains(fa)&&fa.tagName==="INPUT"?[...fa.attributes].filter(a=>/^data-c/.test(a.name)).map(a=>`[${a.name}="${a.value}"]`).join(""):"",fs=fk?[fa.selectionStart,fa.selectionEnd]:null;box._refocus=fk?[fk,fs,fa.value]:null;
-    box.innerHTML=`<div class="cst-bar">${(()=>{const cb=([k,l])=>`<label class="sp-fchk"><input type="checkbox" data-cg="${k}" ${(k==="rnd"?v.rnd!==false:v[k])?"checked":""}> ${l}</label>`;return CGRP.filter(g=>g[0]!=="useF"&&g[0]!=="rnd").map(cb).join("")+`<span class="cst-sp"></span><span class="opt-grp" title="${__L("خيارات رأي القيمة")}">${CGRP.filter(g=>g[0]==="useF"||g[0]==="rnd").map(cb).join("")}</span>`})()}<div class="zgrp" role="group" aria-label="${__L("حجم جدول التقييم")}"><button type="button" id="csZo" title="${__L("تصغير الجدول")}" aria-label="${__L("تصغير الجدول")}">−</button><span id="csZv" title="${__L("انقر للرجوع إلى 100%")}" style="cursor:pointer">${Math.round(CZ*100)}%</span><button type="button" id="csZi" title="${__L("تكبير الجدول")}" aria-label="${__L("تكبير الجدول")}">+</button></div><button type="button" class="mini fitall${FITS.cs?" on":""}" id="csZFit" title="${__L("عرض هذا الجدول كاملًا · يبقى مفعّلًا ويتكيّف تلقائيًا مع طي اللوحات · اضغط مرة أخرى للإلغاء")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>${__L("عرض كامل")}</button><button type="button" class="mini" id="csFit" title="${__L("ضبط عرض الأعمدة على محتواها · نقرتان على حد العمود لإرجاعه")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3M4 5v14M20 5v14"/></svg>${__L("احتواء")}</button><button type="button" class="mini" id="ccAdd">${__L("+ عمود")}</button><button type="button" class="mini" id="ccReset" title="${__L("إرجاع أعمدة جدول التكلفة الافتراضية")}">${__L("إرجاع الافتراضي")}</button></div>
+    box.innerHTML=`<div class="cst-bar">${(()=>{const cb=([k,l])=>`<label class="sp-fchk"><input type="checkbox" data-cg="${k}" ${(k==="rnd"?v.rnd!==false:v[k])?"checked":""}> ${l}</label>`;return CGRP.filter(g=>g[0]!=="useF"&&g[0]!=="rnd").map(cb).join("")+`${CST&&(x.val||{}).method==="cost"?`<span class="cst-sync" title="${__L("أي تغيير هنا يُطبَّق على كل الأصول المقيّمة بأسلوب التكلفة في المشروع")}">${__L("⇆ موحّدة لكل أصول التكلفة")}</span>`:""}<span class="cst-sp"></span><span class="opt-grp" title="${__L("خيارات رأي القيمة")}">${CGRP.filter(g=>g[0]==="useF"||g[0]==="rnd").map(cb).join("")}</span>`})()}<div class="zgrp" role="group" aria-label="${__L("حجم جدول التقييم")}"><button type="button" id="csZo" title="${__L("تصغير الجدول")}" aria-label="${__L("تصغير الجدول")}">−</button><span id="csZv" title="${__L("انقر للرجوع إلى 100%")}" style="cursor:pointer">${Math.round(CZ*100)}%</span><button type="button" id="csZi" title="${__L("تكبير الجدول")}" aria-label="${__L("تكبير الجدول")}">+</button></div><button type="button" class="mini fitall${FITS.cs?" on":""}" id="csZFit" title="${__L("عرض هذا الجدول كاملًا · يبقى مفعّلًا ويتكيّف تلقائيًا مع طي اللوحات · اضغط مرة أخرى للإلغاء")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>${__L("عرض كامل")}</button><button type="button" class="mini" id="csFit" title="${__L("ضبط عرض الأعمدة على محتواها · نقرتان على حد العمود لإرجاعه")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3M4 5v14M20 5v14"/></svg>${__L("احتواء")}</button><button type="button" class="mini" id="ccAdd">${__L("+ عمود")}</button><button type="button" class="mini" id="ccReset" title="${__L("إرجاع أعمدة جدول التكلفة الافتراضية")}">${__L("إرجاع الافتراضي")}</button></div>
      <div class="cst-wrap"><table class="spt cst"><thead><tr>${cols.map(c=>`<th data-cc="${esc(c.id)}" style="min-width:${Math.round(Math.max(96,Math.min(150,c.label.length*4.4+52)))}px"${c.t==="op"||c.t==="opr"?' class="spOpH"':c.t==="calc"?' class="cch"':""}><div class="th-in"><span class="grip" draggable="true" data-cg2="${esc(c.id)}" title="${__L("اسحب لتحريك العمود")}" aria-hidden="true">⋮⋮</span><textarea class="sph cth" rows="2" data-cl="${esc(c.id)}" aria-label="${__L("عنوان العمود")}">${esc(c.id==="agev"&&agO&&c.label===__L("العمر الفعلي")?__L("العمر الفعال"):c.label)}</textarea><span class="thbs">${(c.t==="calc"&&!CC_RO.includes(c.k))||(c.t==="pin"&&c.k!=="disf")||c.k==="dis"?`<button type="button" class="thb crev" data-crev="${c.k}" title="${__L("إرجاع القيمة المحسوبة آليًا (اضغط مرتين للتأكيد)")}" aria-label="${__L("إرجاع")} ${esc(c.label)} ${__L("للمحسوب")}">↺</button>`:""}${c.lock||(c.id==="dis"&&String((x.val||{}).disf??"").trim()!=="")?__L('<span class="lk" title="عمود أساسي لا يُخفى ولا يُحذف">●</span>'):`<button type="button" class="thb" data-chide="${esc(c.id)}" title="${__L("إخفاء العمود")}" aria-label="${__L("إخفاء")} ${esc(c.label)}">${EYE}</button>`}${c.custom?`<button type="button" class="thb del" data-cdel="${esc(c.id)}" title="${__L("حذف العمود")}" aria-label="${__L("حذف")} ${esc(c.label)}">×</button>`:""}</span></div></th>`).join("")}</tr></thead><tbody><tr>${cols.map(ccCell).join("")}</tr></tbody></table></div>
      ${hid.length?`<div class="cst-hid">${__L("مخفية:")} ${hid.map(c=>`<button type="button" class="chip" data-cshow="${esc(c.id)}">${esc(c.label)} <b>+</b></button>`).join("")}</div>`:""}`;
     {const tb=box.querySelector("table.cst");if(tb)wireCols(tb,"cs",cols.map(c=>c.id));}{const w1=box.querySelector(".cst-wrap");if(w1&&box._scr){w1.scrollLeft=box._scr[0];scrBack(box._scr[1])}box._scr=null}if(typeof refitSoon==="function")refitSoon("cs");if(box._refocus){const [sel,ss,fv]=box._refocus;const el=box.querySelector("input"+sel);if(el){el.value=fv;el.focus();try{el.setSelectionRange(ss[0],ss[1])}catch(_){}}box._refocus=null}}
@@ -559,8 +564,8 @@ function renderCost(x){const v=x.val;renderCostT(x);
   $("cResOut").textContent=money(costOf(x));
   $("cFormula").textContent=p?`${p.r.toLocaleString("en-US")} × (1−${r2(p.phys)}${__L("٪)")}${p.fn?` × (1−${r2(p.fn)}${__L("٪)")}`:""}${p.ec?` × (1−${r2(p.ec)}${__L("٪)")}`:""} × ${p.c}${v.useF&&pct(v.factor)?` − ${r2(pct(v.factor))}${__L("٪")}`:""}`:__L("أدخل تكلفة الإحلال لحساب النتيجة")}
 SR.querySelectorAll("#vCst input[data-k]").forEach(el=>{el.oninput=()=>{d().val[el.dataset.k]=el.value;if(el.dataset.k==="count"&&SR.activeElement!==$("vCount"))$("vCount").value=el.value;renderVal()};el.onchange=touch});
-SR.querySelectorAll(".vtabs [data-vt]").forEach(b=>b.onclick=()=>{vTab=b.dataset.vt;try{localStorage.setItem("assetReview.vTab",vTab)}catch(e){}renderVal()});
-SR.querySelector(".vtabs").addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();vTab=vTab==="market"?"cost":"market";renderVal();$(vTab==="market"?"tMkt":"tCst").focus()});
+SR.querySelectorAll(".vtabs [data-vt]").forEach(b=>b.onclick=()=>setMethod(b.dataset.vt));
+SR.querySelector(".vtabs").addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();setMethod(vTab==="market"?"cost":"market");$(vTab==="market"?"tMkt":"tCst").focus()});
 function renderValSum(){const sum=l=>l.reduce((s,a)=>s+(valOf(stOf(a))||0),0),vc=l=>l.filter(a=>valOf(stOf(a))!=null).length;
   const f=A[cur].city,fl=A.filter(a=>a.city===f);
   const fv=vc(fl),av=vc(A);
@@ -577,7 +582,7 @@ $("vUseF").onchange=e=>{d().val.useF=e.target.checked;renderVal();if(e.target.ch
 $("expBtn").onclick=()=>{const o=$("expPop").hidden;$("expPop").hidden=!o;$("expBtn").setAttribute("aria-expanded",o)};
 
 $("expPop").addEventListener("click",e=>{const b=e.target.closest("[data-xm]");if(!b)return;e.stopPropagation();const m=b.dataset.xm,n=A.filter(inScope).length;
-  exportXlsx(m).then(r=>{if(r)toast(`${__L("تم تصدير")} ${n} ${__L("أصل")}${m==="assets"?"":__L(" مع المقارنات")} ${__L("إلى ملف إكسل")}`)}).catch(err=>{const c=err&&err.code;toast(c==="declined"?__L("تم إلغاء الحفظ"):c==="rate_limited"?__L("نافذة حفظ مفتوحة بالفعل"):__L("تعذّر حفظ ملف الإكسل"))});
+  exportXlsx(m,(b.querySelector("b")||b).textContent).then(r=>{if(r)toast(`${__L("تم تصدير")} ${n} ${__L("أصل")}${m==="assets"?"":m==="data"?__L(" (بيانات فقط)"):m==="dataval"?__L(" مع القيمة النهائية"):m==="method"||m==="methods"?__L(" مع أسلوب التقييم"):__L(" مع المقارنات")} ${__L("إلى ملف إكسل")}`)}).catch(err=>{const c=err&&err.code;toast(c==="declined"?__L("تم إلغاء الحفظ"):c==="rate_limited"?__L("نافذة حفظ مفتوحة بالفعل"):__L("تعذّر حفظ ملف الإكسل"))});
   $("expPop").hidden=true;$("expBtn").setAttribute("aria-expanded",false)});
 on(SR,"click",e=>{const p=$("expPop");if(!p.hidden&&!e.composedPath().some(n=>n.classList&&n.classList.contains("exp"))){p.hidden=true;$("expBtn").setAttribute("aria-expanded",false)}});
 // --- Minimal XLSX writer (stored zip, RTL sheets) ---
@@ -598,16 +603,141 @@ function sheetXml(rows,widths){
     if(o.v==null||o.v===""||(typeof o.v==="number"&&!isFinite(o.v)))return o.s?`<c r="${ref}"${sa}/>`:"";
     return typeof o.v==="number"?`<c r="${ref}"${sa}><v>${o.v}</v></c>`:`<c r="${ref}" t="inlineStr"${sa}><is><t xml:space="preserve">${xesc(o.v)}</t></is></c>`};
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rows.map((r,ri)=>`<row r="${ri+1}">${r.map((c,ci)=>cell(c,ri+1,ci)).join("")}</row>`).join("")}</sheetData></worksheet>`}
-const XSTY=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B7A53"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF1F3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFCFD6DC"/></left><right style="thin"><color rgb="FFCFD6DC"/></right><top style="thin"><color rgb="FFCFD6DC"/></top><bottom style="thin"><color rgb="FFCFD6DC"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+const XSTY=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00"/><numFmt numFmtId="165" formatCode="#,##0"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B7A53"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF1F3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFCFD6DC"/></left><right style="thin"><color rgb="FFCFD6DC"/></right><top style="thin"><color rgb="FFCFD6DC"/></top><bottom style="thin"><color rgb="FFCFD6DC"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 function buildXlsx(sheets){const W="http://schemas.openxmlformats.org/spreadsheetml/2006/main",R="http://schemas.openxmlformats.org/officeDocument/2006/relationships",P="http://schemas.openxmlformats.org/package/2006/relationships",X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
   const files=[["[Content_Types].xml",X+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
     ["_rels/.rels",X+`<Relationships xmlns="${P}"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ["xl/workbook.xml",X+`<workbook xmlns="${W}" xmlns:r="${R}"><bookViews><workbookView/></bookViews><sheets>${sheets.map((s,i)=>`<sheet name="${xesc(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join("")}</sheets></workbook>`],
+    ["xl/workbook.xml",X+`<workbook xmlns="${W}" xmlns:r="${R}"><bookViews><workbookView/></bookViews><sheets>${sheets.map((s,i)=>`<sheet name="${xesc(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join("")}</sheets>${printTitles(sheets)}</workbook>`],
     ["xl/_rels/workbook.xml.rels",X+`<Relationships xmlns="${P}">${sheets.map((s,i)=>`<Relationship Id="rId${i+1}" Type="${R}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length+1}" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
     ["xl/styles.xml",XSTY]];
-  sheets.forEach((s,i)=>files.push([`xl/worksheets/sheet${i+1}.xml`,sheetXml(s.rows,s.widths)]));
+  sheets.forEach((s,i)=>files.push([`xl/worksheets/sheet${i+1}.xml`,(s.print?dataSheetXml(s):sheetXml(s.rows,s.widths))]));
   return zipBlob(files,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
-function exportRows(mode){
+// ---- أسلوب التقييم الإجباري + أعمدة التكلفة الموحّدة + تصدير الأسلوب (method_patch) ----
+{const st=document.createElement("style");st.textContent=`
+.vtabs.need{outline:2px dashed var(--accent);outline-offset:2px}
+.vtabs.need button{color:var(--accent-ink)}
+.vtabs.flash,.vpick.flash{animation:arvpk .9s ease 2}
+@keyframes arvpk{50%{box-shadow:0 0 0 4px var(--accent-soft)}}
+.vpick{border:1.5px dashed var(--accent);background:var(--accent-soft);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.vpick .vpk-h{font-weight:700;font-size:12.5px;color:var(--accent-ink);display:flex;align-items:center;gap:6px}
+.vpick .vpk-h b{font-size:10px;background:var(--accent);color:var(--accent-fg);border-radius:999px;padding:1px 7px}
+.vpick .vpk-n{margin:0;font-size:10.5px;color:var(--muted)}
+.vpick .vpk-b{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vpick .vpk-o{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:9px 10px;cursor:pointer;font:inherit;color:var(--fg);text-align:start}
+.vpick .vpk-o:hover,.vpick .vpk-o:focus-visible{border-color:var(--accent);box-shadow:var(--shadow);outline:0}
+.vpick .vpk-o b{font-size:12.5px}
+.vpick .vpk-o small{font-size:10px;color:var(--muted)}
+.vpick .vpk-o{position:relative}
+.vpick .vpk-o.sug{border-color:var(--accent);border-width:1.5px}
+.vpick .vpk-o.sug::after{content:attr(data-sug);position:absolute;top:8px;inset-inline-end:8px;font-size:9.5px;font-weight:700;color:var(--accent-ink);background:var(--accent-soft);border-radius:999px;padding:1px 7px}
+.cst-bar .cst-sync{font-size:10px;color:var(--accent-ink);background:var(--accent-soft);border-radius:999px;padding:1px 8px;white-space:nowrap}`;SR.appendChild(st);
+ const mp=$("vMkt");if(mp&&!$("vPick")){const el=document.createElement("div");el.className="sec vpick";el.id="vPick";el.hidden=true;
+  el.innerHTML=`<div class="vpk-h">${__L("اختر أسلوب تقييم هذا الأصل")}<b>${__L("إجباري")}</b></div><p class="vpk-n">${__L("يتم تقييم الأصل بأسلوب واحد يعتمد عليه رأي القيمة والتصدير، ويمكن تغييره لاحقًا من التبويبين أعلاه.")}</p><div class="vpk-b"><button type="button" class="vpk-o" data-vpick="market"><b>${__L("أسلوب السوق")}</b><small>${__L("مقارنات من السوق وتسوياتها")}</small></button><button type="button" class="vpk-o" data-vpick="cost"><b>${__L("أسلوب التكلفة")}</b><small>${__L("تكلفة الإحلال والإهلاك والتقادم")}</small></button></div>`;
+  el.querySelectorAll("[data-vpick]").forEach(b=>b.dataset.sug=__L("مقترح حسب بيانات الأصل"));
+  mp.before(el);el.addEventListener("click",e=>{const b=e.target.closest("[data-vpick]");if(b)setMethod(b.dataset.vpick)})}}
+function mChosen(x){const m=x&&x.val&&x.val.method;return m==="market"||m==="cost"}
+function mName(x){const m=x&&x.val&&x.val.method;return m==="cost"?__L("التكلفة"):m==="market"?__L("السوق"):__L("غير محدد")}
+// أصل بلا أسلوب: اقتراح من بياناته الحالية فقط (يُبرز في بطاقة الاختيار، ولا يُعتمد إلا باختيار المستخدم)
+function mSuggest(x){if(!x||!x.val||mChosen(x))return null;const v=x.val,mk=!!adoptedRow(x),cs=num(v.rcn)!=null;return mk&&!cs?"market":cs&&!mk?"cost":null}
+function cstOf(v){v=v||{};return{cScrap:!!v.cScrap,cFunc:!!v.cFunc,cEcon:!!v.cEcon,cDis:!!v.cDis,useF:!!v.useF,rnd:v.rnd!==false}}
+function cstApply(x){if(!CST||!x||!x.val)return false;const cur_=cstOf(x.val);let ch=false;CSTK.forEach(k=>{if(cur_[k]!==CST[k]){x.val[k]=CST[k];ch=true}});return ch}
+// عند التحميل: توحيد أعمدة التكلفة (من إعدادات المشروع أو من أول أصل اختير له أسلوب التكلفة)
+function mInferAll(){
+  if(!CST){const f=A.map(a=>stOf(a)).find(x=>x&&x.val&&x.val.method==="cost");if(f)CST=cstOf(f.val)}
+  if(CST)A.forEach(a=>[a.saved,a.draft].forEach(x=>{if(x&&x.val&&x.val.method==="cost")cstApply(x)}))}
+// تغيّرت أعمدة التكلفة في أصل تكلفة: تصبح إعداد المشروع وتُطبَّق على كل أصول التكلفة الأخرى وتُحفظ لها
+function cstSync(){const a=A[cur],x=a&&a.draft;if(!x||!x.val||x.val.method!=="cost")return;const now=cstOf(x.val);
+  if(CST&&CSTK.every(k=>CST[k]===now[k]))return;const first=!CST;CST=now;persist();if(first)return;let n=0;
+  A.forEach(b=>{if(b===a)return;let sv=false,hit=false;[b.saved,b.draft].forEach((y,i)=>{if(y&&y.val&&y.val.method==="cost"&&cstApply(y)){hit=true;if(i===0)sv=true}});if(hit)n++;
+    if(sv&&b.id&&b.saved)HOST.saveAsset(b.id,{valuation:toHost(b.saved,b).valuation}).then(()=>{writeLocal()}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ أعمدة التكلفة لأصل")+errMsg(err))})});
+  if(n)toast(__L("طُبّقت أعمدة التكلفة على")+" "+n+" "+__L("أصل بأسلوب التكلفة"))}
+function setMethod(m){const a=A[cur];if(!a||(m!=="market"&&m!=="cost"))return;const x=d();if(!x.val)x.val={price:"",count:"",factor:""};
+  vTab=m;try{localStorage.setItem("assetReview.vTab",m)}catch(e){}
+  if(x.val.method===m){renderVal();return}
+  x.val.method=m;if(m==="cost"){if(CST)cstApply(x);else{CST=cstOf(x.val);persist()}}
+  touch();renderVal();toast(m==="cost"?__L("اعتُمد أسلوب التكلفة لتقييم هذا الأصل"):__L("اعتُمد أسلوب السوق لتقييم هذا الأصل"))}
+function needPick(){toast(__L("اختر أسلوب التقييم أولًا: السوق أو التكلفة"));[SR.querySelector(".vtabs"),$("vPick")].forEach(el=>{if(!el)return;el.classList.remove("flash");void el.offsetWidth;el.classList.add("flash")});
+  const pk=$("vPick");if(pk&&!pk.hidden)pk.scrollIntoView({block:"nearest",behavior:"smooth"})}
+function paneSync(x){const ch=mChosen(x),pk=$("vPick"),vt=SR.querySelector(".vtabs");
+  $("vMkt").hidden=!ch||vTab!=="market";$("vCst").hidden=!ch||vTab!=="cost";if(pk)pk.hidden=ch;if(vt)vt.classList.toggle("need",!ch);
+  if(!ch){$("tMkt").setAttribute("aria-selected",false);$("tCst").setAttribute("aria-selected",false)}
+  if(pk){const sg=mSuggest(x);pk.querySelectorAll("[data-vpick]").forEach(b=>b.classList.toggle("sug",b.dataset.vpick===sg))}
+  $("tMkt").title=__L("اعتماد أسلوب السوق لتقييم هذا الأصل");$("tCst").title=__L("اعتماد أسلوب التكلفة لتقييم هذا الأصل")}
+// تصدير الأسلوب: جدول مقارنات أصل بأسلوب السوق (نفس أعمدة تصدير المقارنات)
+function compBlock(a){const x=stOf(a),v=x.val||{};if(v.method!=="market")return null;const cl=colsOf(x),rows=v.comps||[];if(!rows.length)return null;
+  const cc=[[hlv("mc:n","#"),9,6],[hlv("mc:adopt",__L("معتمد")),9,8],[hlv("mc:desc",__L("الوصف")),8,26],[hlv("mc:price",__L("السعر المطلوب")),11,14],[hlv("mc:bid",__L("السوم")),11,14],[__L("الأساس"),9,12],
+    ...cl.flatMap(f=>f.nok?[[f.label,9,14]]:[[f.label,9,14],[f.label+" %",12,9]]),[HL["mc:sum"]?hlv("mc:sum","")+" %":__L("مجموع المعاملات %"),12,12],[hlv("mc:after",__L("القيمة بعد التسويات")),11,16],[hlv("mc:src",__L("المصدر")),8,14],[hlv("mc:url",__L("الرابط")),8,24]];
+  // رقم فقط إن كانت القيمة كلها رقمية (‎num("8FBE30")‎ = 8 فيبقى الموديل نصًا)
+  const n=q=>{const t=String(q??"").trim();return !t?null:/^[-+]?[\d٠-٩][\d٠-٩,٬.\s]*$/.test(t)?num(t):t};
+  const out=[cc.map(c=>({v:c[0],s:1}))];
+  rows.forEach((r,i)=>out.push([i+1,r.id&&r.id===v.adoptId?"✓":"",r.desc||"",num(r.price),num(r.bid),effBasis(r)==="bid"?__L("السوم"):__L("السعر المطلوب"),...cl.flatMap(f=>{const o=(r.f||{})[f.id]||{};return f.nok?[n(o.v)]:[n(o.v),num(o.k)]}),csum(r,cl),cadj(r,cl),r.src||"",r.url||""].map((q,ci)=>({v:q===""?null:q,s:cc[ci][1]}))));
+  const t=cc.map(()=>({v:null,s:4}));t[2].v=__L("متوسط القيم بعد التسويات");t[cc.length-3]={v:cavg(x),s:5};out.push(t);out.w=cc.map(c=>c[2]);return out}
+// قيمة خلية من جدول التكلفة كما تعرضها الصفحة
+function ccVal(x,c){const v=x.val||{},p=costParts(x),has=k=>String(v[k]??"").trim()!=="",o=()=>opinionFor(x,"cost");switch(c.t){
+  case"in":if(c.k==="dis")return has("dis")?num(v.dis):(p&&p.A&&p.A.dis!=null?r2(p.A.dis):null);return num(v[c.k]);
+  case"year":return num((x.specs||{}).year);
+  case"vyear":return num(v.vyear)??new Date().getFullYear();
+  case"cond":return x.cond!=null&&CONDS[x.cond]?CONDS[x.cond][0]:null;
+  case"pin":if(c.k==="phys")return has("phys")?num(v.phys):(p&&p.auto!=null?r2(p.auto):null);return num(v[c.k]);
+  case"calc":return p&&p[c.k]!=null?r2(p[c.k]):null;
+  case"liq":return v.useF?pct(v.factor):null;
+  case"op":{const q=o();return q==null?null:r2(q)}
+  case"opr":{const q=o();return q==null?null:(v.rnd!==false?Math.trunc(q+1e-9):r2(q))}
+  default:{const q=(v.cx||{})[c.id];return q==null||String(q).trim()===""?null:String(q)}}}
+const ccStyle=c=>c.t==="year"||c.t==="vyear"?10:c.t==="pin"||c.t==="liq"||c.k==="life"||c.k==="age"?12:c.t==="cond"||c.t==="txt"||c.custom?9:11;
+function methodSheets(sep){const out=dataRows(true,true,sep),list=A.filter(inScope).filter(a=>((stOf(a).val||{}).method)==="cost");if(!list.length)return out;
+  const pad=Math.max(2,String(A.length).length),no=a=>String(A.indexOf(a)+1).padStart(pad,"0");
+  const cs=CCOLS.filter(c=>list.some(a=>ccVis(stOf(a)).includes(c)));
+  const cols=[[__L("رقم الأصل"),8,9],[__L("المجلد"),16,8],[__L("اسم الأصل"),24,8],[__L("الفئة"),14,8],...cs.map(c=>[c.label,Math.max(11,Math.min(18,Math.ceil(c.label.length*0.9))),ccStyle(c)])];
+  const rows=[cols.map(c=>({v:c[0],s:1}))];
+  list.forEach(a=>{const x=stOf(a);rows.push([no(a),a.city,a.name,typeOf(x).name,...cs.map(c=>ccVal(x,c))].map((q,i)=>({v:q===""?null:q,s:cols[i][2]})))});
+  let nm=__L("أسلوب التكلفة");if(out.some(s=>s.name===nm))nm=nm.slice(0,27)+" (2)";
+  out.push({name:nm,rows,widths:cols.map(c=>c[1]),print:__L("أسلوب التكلفة")});return out}
+// ---- تصدير بيانات الأصول فقط (export_data_patch) ----
+// ورقة لكل فئة: بيانات الأصل كما أدخلها المستخدم بلا أعمدة التقييم
+// ---- تصدير الأصول مع القيمة النهائية (export_value_patch) ----
+// أعمدة القيمة لأصل (‎valCols‎ وليس ‎valOf‎ — ذلك اسم دالة قيمة الأصل في المحرّك): [التصفية %، رأي قيمة الوحدة، رأي القيمة النهائية] — نفس حساب جدول الأصل
+function valCols(x){const v=x.val||{},o=mChosen(x)?opinionFor(x,methodOf(x)):null,u=o==null?null:(v.rnd!==false?Math.trunc(o+1e-9):r2(o)),q=num(x.qty)??1;
+  return[v.useF?pct(v.factor):null,u,u==null?null:r2(u*q)]}
+// ---- تصدير الأصول مع الأسلوب (عدة أوراق) (method_sheets_patch) ----
+// ورقة «مقارنات - <الفئة>»: جداول مقارنات أصول السوق في الفئة، كل جدول تحت عنوان رقم الأصل
+function cmpSheet(T,CMP,used){const rows=[],W=[];
+  CMP.forEach(([n,a,b],i)=>{if(i)rows.push([]);rows.push([{v:__L("مقارنات رقم الأصل")+" "+n+" · "+a.name,s:4}]);b.forEach(r=>rows.push(r));b.w.forEach((w,j)=>{W[j]=Math.max(W[j]||0,w)})});
+  const base=(__L("مقارنات - ")+String(T.name||"")).replace(/[\\\/?*\[\]:]/g," ").trim().slice(0,31);let nm=base,k=2;
+  while(used.has(nm.toLowerCase())){const sf=` (${k++})`;nm=base.slice(0,31-sf.length)+sf}used.add(nm.toLowerCase());
+  return{name:nm,rows,widths:W,print:__L("المقارنات - ")+T.name,noRep:true}}
+function dataRows(withVal,meth,sep){const list=A.filter(inScope),pad=Math.max(2,String(A.length).length),NUMK={odo:1,hrs:1};
+  const no=a=>String(A.indexOf(a)+1).padStart(pad,"0");
+  const groups=[];list.forEach(a=>{const T=typeOf(stOf(a));let g=groups.find(q=>q.T===T);if(!g)groups.push(g={T,list:[]});g.list.push(a)});
+  groups.sort((p,q)=>TYPES.indexOf(p.T)-TYPES.indexOf(q.T));
+  if(!groups.length)return[{name:__L("بيانات الأصول"),rows:[[{v:__L("لا توجد أصول للتصدير"),s:1}]],widths:[40],print:__L("بيانات الأصول")}];
+  const used=new Set();
+  return groups.flatMap(({T,list})=>{const sc=T.cols.filter(c=>!c.hidden&&!c.mco);
+    const wOf=c=>c.kind==="qty"?8:c.kind==="cond"||c.id==="year"?10:NUMK[c.id]?12:c.id==="atype"?14:16;
+    const sOf=c=>c.kind==="qty"||c.id==="year"?10:NUMK[c.id]?7:c.kind==="cond"?9:8;
+    const cols=[[__L("رقم الأصل"),8,9],[__L("المجلد"),16,8],[__L("اسم الأصل"),24,8],...sc.map(c=>[c.label,wOf(c),sOf(c)]),[__L("المواصفات"),42,8],[__L("الملاحظات"),28,8],...(meth?[[__L("أسلوب التقييم"),12,9]]:[]),...(withVal?[[hlv("sp:f",__L("التصفية %")),10,12],[hlv("sp:opr",__L("رأي قيمة الوحدة")),16,11],[hlv("sp:tot",__L("رأي القيمة النهائية")),18,11]]:[])];
+    const val=(x,c)=>{if(c.kind==="cond")return x.cond!=null&&CONDS[x.cond]?CONDS[x.cond][0]:"";if(c.kind==="qty")return num(x.qty);
+      const v=String(x.specs[c.id]??"").trim();if(v&&(c.id==="year"||NUMK[c.id])&&/^[\d.,\s]+$/.test(v)){const n=Number(v.replace(/[,\s]/g,""));if(isFinite(n))return n}return v};
+    const rows=[cols.map(c=>({v:c[0],s:1}))];
+    list.forEach(a=>{const x=stOf(a);rows.push([no(a),a.city,a.name,...sc.map(c=>val(x,c)),x.desc||"",x.notes||"",...(meth?[mName(x)]:[]),...(withVal?valCols(x):[])].map((v,i)=>({v:v===""?null:v,s:cols[i][2]})))});
+    if(withVal){const t=cols.map(()=>({v:null,s:4})),qi=sc.findIndex(c=>c.kind==="qty");let tq=0,tv=0;list.forEach(a=>{const x=stOf(a),r=valCols(x);tq+=num(x.qty)||0;if(r[2]!=null)tv+=r[2]});t[2].v=__L("الإجمالي");if(qi>=0)t[3+qi]={v:tq,s:4};t[cols.length-1]={v:r2(tv),s:5};rows.push(t)}
+    const CWX=[],CMP=[];if(meth)list.forEach(a=>{const b=compBlock(a);if(!b)return;if(sep){CMP.push([no(a),a,b]);return}rows.push([]);rows.push([{v:__L("مقارنات رقم الأصل")+" "+no(a)+" · "+a.name,s:4}]);b.forEach(r=>rows.push(r));b.w.forEach((w,i)=>{CWX[i]=Math.max(CWX[i]||0,w)})});
+    const base=String(T.name||"").replace(/[\\\/?*\[\]:]/g," ").trim().slice(0,31)||__L("فئة");let nm=base,k=2;
+    while(used.has(nm.toLowerCase())){const sf=` (${k++})`;nm=base.slice(0,31-sf.length)+sf}used.add(nm.toLowerCase());
+    const sh={name:nm,rows,widths:cols.map(c=>c[1]).map((w,i)=>Math.max(w,CWX[i]||0)).concat(CWX.slice(cols.length)),print:(meth?__L("الأصول وأسلوب التقييم - "):withVal?__L("الأصول والقيمة النهائية - "):__L("بيانات الأصول - "))+T.name};return CMP.length?[sh,cmpSheet(T,CMP,used)]:sh})}
+// ورقة بيانات: ارتفاع الصفوف يتسع للنص الملتف، وإعداد طباعة عرضي بعرض صفحة واحدة مع عنوان وترقيم
+function dataSheetXml(s){const ws=s.widths;
+  const lines=(v,w)=>v==null||v===""?1:String(v).split("\n").reduce((n,p)=>n+Math.max(1,Math.ceil(p.length/Math.max(1,w*1.2))),0);
+  const cell=(o,r,ci)=>{const ref=colL(ci)+r,sa=o.s?` s="${o.s}"`:"";
+    if(o.v==null||o.v===""||(typeof o.v==="number"&&!isFinite(o.v)))return `<c r="${ref}"${sa}/>`;
+    return typeof o.v==="number"?`<c r="${ref}"${sa}><v>${o.v}</v></c>`:`<c r="${ref}" t="inlineStr"${sa}><is><t xml:space="preserve">${xesc(o.v)}</t></is></c>`};
+  const body=s.rows.map((r,ri)=>{const n=r.length<2?1:Math.max(...r.map((c,ci)=>lines(c&&c.v,ws[ci]||10)));const h=ri===0?Math.max(32,n*15+6):Math.max(24,n*15+8);
+    return `<row r="${ri+1}" ht="${h}" customHeight="1">${r.map((c,ci)=>cell(c,ri+1,ci)).join("")}</row>`}).join("");
+  const hf=`<headerFooter><oddHeader>&amp;C&amp;"-,Bold"&amp;12${xesc(s.print)}</oddHeader><oddFooter>&amp;C${xesc(__L("صفحة"))} &amp;P ${xesc(__L("من"))} &amp;N</oddFooter></headerFooter>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="${RTL?1:0}" workbookViewId="0">${s.noRep?"":'<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'}</sheetView></sheetViews><cols>${ws.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${body}</sheetData><printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.7" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${hf}</worksheet>`}
+// تكرار صف العناوين في كل صفحة مطبوعة لأوراق البيانات
+function printTitles(sheets){const d=sheets.map((s,i)=>s.print&&!s.noRep?`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">'${xesc(s.name.replace(/'/g,"''"))}'!$1:$1</definedName>`:"").join("");return d?`<definedNames>${d}</definedNames>`:""}
+function exportRows(mode){if(mode==="method"||mode==="methods")return methodSheets(mode==="methods");if(mode==="data"||mode==="dataval")return dataRows(mode==="dataval");
   const list=A.filter(inScope);
   const keys=[];list.forEach(a=>specColsOf(stOf(a)).forEach(c=>{if(c.kind!=="cond"&&c.kind!=="atype"&&c.kind!=="qty"&&!keys.find(k=>k.id===c.id))keys.push(c)}));
   const unitOf=x=>{const o=opinionFor(x,methodOf(x));if(o==null)return null;return (x.val||{}).rnd!==false?Math.trunc(o+1e-9):r2(o)};
@@ -645,9 +775,9 @@ function exportRows(mode){
   return out}
 let dlP=null;const getDl=()=>dlP||(dlP=(window.claude&&typeof window.claude.use==="function")?window.claude.use("downloads").catch(()=>null):Promise.resolve(null));
 getDl();
-async function exportXlsx(mode){const sheets=exportRows(mode),blob=buildXlsx(sheets);
-  const tag=(cityF==="all"?__L("كل-المجلدات"):cityF)+({assets:"",one:__L("-مع-المقارنات"),multi:__L("-مع-المقارنات")})[mode];
-  const fn=`${__L("تقييم-الأصول-")}${tag}-${new Date().toISOString().slice(0,10)}.xlsx`.replace(/[\\/:*?"<>|\s]+/g,"-");
+async function exportXlsx(mode,label){const sheets=exportRows(mode),blob=buildXlsx(sheets);
+  /* export_name_patch: اسم الملف = اسم الخيار + اسم المشروع */const pn=String(HOST.projectName||"").replace(/\s+/g," ").trim(),lb=String(label||"").replace(/\s+/g," ").trim()||__L("تصدير إكسل");
+  const fn=((pn?lb+" - "+pn:lb).replace(/[\\/:*?"<>|\u0000-\u001F]+/g," ").replace(/\s+/g," ").trim().replace(/[. ]+$/,"").slice(0,180)||"export")+".xlsx";
   const dl=await getDl();if(dl){await dl.save({filename:fn,data:blob});return true}
   // No download capability here: copy the table so it can be pasted into Excel, and still try a direct download
   const tsv=sheets[0].rows.map(r=>r.map(c=>{const v=c&&typeof c==="object"?c.v:c;return v==null?"":String(typeof v==="number"?Math.round(v*100)/100:v).replace(/[\t\r\n]+/g," ")}).join("\t")).join("\n");
@@ -1056,9 +1186,76 @@ function renderOcr(){const a=A[cur],box=$("ocr");box.hidden=!a.ocr;if(!a.ocr)ret
   const txt=L.text?`<details class="ocr-x"><summary>${__L("النص الكامل المقروء")}</summary><pre class="ocr-t" dir="auto">${esc(L.text)}</pre></details>`:"";
   if(L.notPlate){box.innerHTML=`<div class="ocr-h"><span>${__L("الصورة المحددة لا تبدو لوحة بيانات")}</span>${re}</div><p class="ocr-n">${__L("تأكد أن «تعيين كلوحة» على صورة لوحة البيانات نفسها.")}</p>${txt}`;return}
   if(!L.length){box.innerHTML=`<div class="ocr-h"><span>${__L("لم تُقرأ بيانات من صورة اللوحة")}</span>${re}</div>${extra}${txt}`;return}
-  box.innerHTML=__L(`<div class="ocr-h"><span>البيانات المقروءة من اللوحة</span><button type="button" class="mini" data-ocr="all">تطبيق الكل</button></div>`)+
-   L.map((o,i)=>{const done=(x.specs[o[1]]||"")===o[0];return `<div class="ocr-r"><span class="v">${esc(o[0])}</span><span class="k">← ${esc(specLabel(o[1]))}</span><button type="button" class="ap ${done?"done":""}" data-ocr="${i}" ${done?"disabled":""}>${done?__L("✓ مطبّق"):__L("تطبيق")}</button></div>`}).join("")+
+  const U=ocrU(a,x),uN=Object.keys(U).length,applied=o=>{const cv=String(x.specs[o[1]]??"");return cv===o[0]||cv===(o[1]==="year"?yClean(o[0]):o[0])};
+  box.innerHTML=`<div class="ocr-h"><span>${__L("البيانات المقروءة من اللوحة")}</span><span class="ocr-hb">${uN?`<button type="button" class="mini ocr-undo" data-ocr="uall" title="${__L("إرجاع كل القيم المطبّقة من اللوحة إلى ما كانت عليه")}">${__L("↶ تراجع عن الكل")}</button>`:""}<button type="button" class="mini" data-ocr="all">${__L("تطبيق الكل")}</button></span></div>`+
+   L.map((o,i)=>{const done=applied(o),u=U[o[1]];return `<div class="ocr-r"><span class="v">${esc(o[0])}</span><span class="k">← ${esc(specLabel(o[1]))}</span>${u?`<button type="button" class="ap undo" data-ocr="u${i}" title="${u.asset===false?__L("إرجاع القيم السابقة في المقارنات"):__L("إرجاع القيمة السابقة")+": "+esc(String(u.prev).trim()||__L("فارغة"))}">${__L("↶ تراجع")}</button>`:""}<button type="button" class="ap ${done?"done":""}" data-ocr="${i}" ${done?"disabled":""}>${done?__L("✓ مطبّق"):__L("تطبيق")}</button></div>`}).join("")+
    extra+txt+`<div class="ocr-f"><p class="ocr-n">${srcL} ${__L("· راجعها قبل التطبيق.")}</p>${re}</div>`}
+// ---- التراجع عن تطبيق بيانات اللوحة (ocr_undo_patch) ----
+{const st=document.createElement("style");st.textContent=`
+.ocr-h .ocr-hb{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.ocr-h .mini.ocr-undo{background:transparent;color:var(--muted)}
+.ocr-h .mini.ocr-undo:hover{color:var(--c6);border-color:var(--c6)}
+.ap.undo{background:transparent;border:1px solid var(--line);color:var(--muted);cursor:pointer}
+.ap.undo:hover{color:var(--c6);border-color:var(--c6)}
+.ocr-dlg{border:0;padding:0;border-radius:12px;background:var(--surface);color:var(--fg);box-shadow:0 20px 50px -12px rgba(16,24,32,.4);width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;font:inherit}
+.ocr-dlg::backdrop{background:rgba(16,24,32,.38)}
+.ocr-dlg form{padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.ocr-dlg h3{margin:0;font-size:14px}
+.ocr-dlg .od-s{margin:2px 0 0;font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+.ocr-dlg em{font-style:normal;font-size:10px;font-weight:700;color:var(--accent-ink);background:var(--accent-soft);border-radius:999px;padding:1px 7px;white-space:nowrap}
+.ocr-dlg ul{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:8px}
+.ocr-dlg li{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:11.5px}
+.ocr-dlg li+li{border-top:1px solid var(--line)}
+.ocr-dlg li b{min-width:96px;font-weight:600;color:var(--muted)}
+.ocr-dlg li span{flex:1;min-width:0;overflow-wrap:anywhere}
+.ocr-dlg bdi.o{text-decoration:line-through;color:var(--muted)}
+.ocr-dlg bdi.n{font-weight:700;color:var(--accent-ink)}
+.ocr-dlg .od-f{margin:0;font-size:10.5px;color:var(--muted)}
+.ocr-dlg .od-q{margin:4px 0 0;font-size:12.5px;font-weight:700}
+.ocr-dlg .od-b{display:flex;flex-wrap:wrap;gap:6px}
+.ocr-dlg .od-b button{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer}
+.ocr-dlg .od-b button:hover,.ocr-dlg .od-b button:focus-visible{border-color:var(--accent);outline:0}
+.ocr-dlg .od-b button.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.ocr-dlg .od-b button.cx{margin-inline-start:auto;color:var(--muted)}`;SR.appendChild(st)}
+// القيم السابقة لكل عمود طُبّق من اللوحة (‎x.ocrUndo[k]={prev,applied,col,t}‎، محفوظة مع الأصل)؛ الصالح منها ما زالت قيمته الحالية هي المطبّقة
+function ocrU(a,x){const U=x.ocrUndo||{},o={};Object.keys(U).forEach(k=>{const u=U[k];if((u.asset!==false&&String(x.specs[k]??"")===u.applied)||ocrUc(x,u,k).length)o[k]=u});return o}
+// خلايا المقارنات التي غيّرها التطبيق وما زالت على القيمة المطبّقة
+function ocrUc(x,u,k){const CR=(x.val&&x.val.comps)||[];return(u.comps||[]).filter(c=>{const r=CR.find(q=>q.id===c.id);return r&&String(((r.f||{})[k]||{}).v??"")===c.v})}
+// ما سيتغيّر: لكل قيمة مقروءة تختلف عن الأصل — القيمة الحالية والجديدة وعدد المقارنات التي تحمل قيمة الأصل الحالية
+function ocrPlan(x,rows){const CR=(x.val&&x.val.comps)||[],P=[];
+  rows.forEach(o=>{if(!o||/^\s*\[[^\]]*\]\s*$/.test(String(o[0])))return;const k=o[1],nv=k==="year"?yClean(o[0]):o[0],pv=String(x.specs[k]??"");if(pv===nv)return;
+    const n=pv.trim()?CR.filter(r=>String(((r.f||{})[k]||{}).v??"").trim()===pv.trim()).length:0;P.push({k,nv,pv,n})});return P}
+// تطبيق القيم المقروءة: ‎mode‎ = "asset" | "comps" | "both"؛ يحفظ القيم السابقة للتراجع
+function ocrApply(x,T,rows,mode){const U=x.ocrUndo||(x.ocrUndo={}),CR=(x.val&&x.val.comps)||[];let cols=false,cc=0;
+  rows.forEach(o=>{if(!o||/^\s*\[[^\]]*\]\s*$/.test(String(o[0])))return;const k=o[1],nv=k==="year"?yClean(o[0]):o[0],pv=String(x.specs[k]??"");
+    let e=U[k]?Object.assign({},U[k],{comps:(U[k].comps||[]).slice()}):null;
+    if(mode!=="comps"){const c=T.cols.find(q=>q.id===k),col=!c?"added":c.hidden?"unhid":null;
+      if(pv!==nv){if(e&&e.asset!==false&&e.applied===pv){e.applied=nv;e.col=e.col||col}else e={prev:pv,applied:nv,col,t:T.id,comps:e?e.comps:[]};x.specs[k]=nv}
+      if(!c){T.cols.push(mkCol(k));cols=true}else if(c.hidden){c.hidden=false;cols=true}}
+    if(mode!=="asset"&&pv.trim()&&pv!==nv){const hs=CR.filter(r=>String(((r.f||{})[k]||{}).v??"").trim()===pv.trim());
+      if(hs.length){if(!e)e={prev:pv,applied:pv,asset:false,col:null,t:T.id,comps:[]};
+        hs.forEach(r=>{const f=r.f||(r.f={}),cl=f[k]||(f[k]={}),q=e.comps.find(z=>z.id===r.id);if(q)q.v=nv;else e.comps.push({id:r.id,prev:cl.v??"",v:nv});cl.v=nv;cc++})}}
+    if(e)U[k]=e});
+  if(!Object.keys(U).length)delete x.ocrUndo;return{cols,comps:cc}}
+// سؤال قبل استبدال قيم موجودة (في الأصل و/أو المقارنات)؛ بلا قيم تُستبدل يُطبَّق على الأصل مباشرة
+let ocrDlgEl=null;
+function ocrAsk(rows,go){const x=d(),P=ocrPlan(x,rows),ov=P.filter(p=>p.pv.trim());if(!ov.length){go("asset");return}
+  const cm=ov.filter(p=>p.n),fill=P.filter(p=>!p.pv.trim()),ar=RTL?"←":"→",ids=new Set();
+  ((x.val&&x.val.comps)||[]).forEach(r=>{if(cm.some(p=>String(((r.f||{})[p.k]||{}).v??"").trim()===p.pv.trim()))ids.add(r.id)});
+  if(!ocrDlgEl||!ocrDlgEl.isConnected){ocrDlgEl=document.createElement("dialog");ocrDlgEl.className="ocr-dlg";$("toast").before(ocrDlgEl);
+    ocrDlgEl.addEventListener("keydown",e=>{if(e.key!=="Tab")e.stopPropagation()})}
+  const dl=ocrDlgEl,ln=(p,ex)=>`<li><b>${esc(specLabel(p.k))}</b><span><bdi class="o">${esc(p.pv)}</bdi> ${ar} <bdi class="n">${esc(p.nv)}</bdi></span>${ex||""}</li>`;
+  dl.innerHTML=`<form method="dialog"><h3>${__L("تطبيق بيانات اللوحة")}</h3>`+
+    `<p class="od-s">${__L("قيم موجودة في جدول الأصل ستُستبدل")}</p><ul>${ov.map(p=>ln(p)).join("")}</ul>`+
+    (fill.length?`<p class="od-f">${__L("وتُملأ حقول فارغة:")} ${fill.map(p=>esc(specLabel(p.k))).join(RTL?"، ":", ")}</p>`:"")+
+    (cm.length?`<p class="od-s">${__L("مقارنات تحمل قيم الأصل الحالية")} <em>${ids.size} ${__L("مقارن")}</em></p><ul>${cm.map(p=>ln(p,`<em>${p.n} ${__L("مقارن")}</em>`)).join("")}</ul>`:"")+
+    `<p class="od-q">${cm.length?__L("أين تريد تطبيق البيانات الجديدة؟"):__L("هل تريد تطبيق البيانات واستبدال القيم الموجودة؟")}</p><div class="od-b">`+
+    (cm.length?`<button value="both" class="pri">${__L("الأصل والمقارنات")}</button><button value="asset">${__L("الأصل فقط")}</button><button value="comps">${__L("المقارنات فقط")}</button>`
+      :`<button value="asset" class="pri">${__L("تطبيق واستبدال")}</button>`)+
+    `<button value="" class="cx">${__L("تراجع")}</button></div></form>`;
+  dl.returnValue="";dl.onclose=()=>{dl.onclose=null;const m=dl.returnValue;if(m)go(m)};dl.showModal();const f=dl.querySelector(".pri");if(f)f.focus()}
+// عمود فيه قيمة لأي أصل من النوع نفسه (المحفوظ أو المسودة) لا يُخفى ولا يُحذف عند التراجع
+function ocrColUsed(T,k){return A.some(q=>[q.saved,q.draft].some(y=>y&&typeOf(y).id===T.id&&String((y.specs||{})[k]??"").trim()))}
 function runOcr(force){const a=A[cur],me=a;a.ocrFor=a.plate;const key=a.loaded&&a.plate>=0?a.keys[a.plate]:null;
   if(!key){a.ocr="off";renderOcr();return}
   const c=a.media.ocr;if(!force&&c&&c.key===key){a.ocr=ocrRows(c);renderOcr();return}
@@ -1075,9 +1272,20 @@ $("ocr").onclick=e=>{const b=e.target.closest("[data-ocr]");if(!b)return;const a
   if(v==="close"){a.ocr=null;renderOcr();return}
   if(v==="retry"){runOcr(true);return}
   if(!Array.isArray(a.ocr))return;const x=d(),T=typeOf(x);let cols=false;
-  (v==="all"?a.ocr:[a.ocr[+v]]).forEach(o=>{if(!o||/^\s*\[[^\]]*\]\s*$/.test(String(o[0])))return;x.specs[o[1]]=o[1]==="year"?yClean(o[0]):o[0];
-    const c=T.cols.find(q=>q.id===o[1]);if(!c){T.cols.push(mkCol(o[1]));cols=true}else if(c.hidden){c.hidden=false;cols=true}});
-  if(cols){persist();$("specs").dataset.sig="";renderMC(true)}touch()};
+  if(v[0]==="u"){const U=ocrU(a,x),row=v==="uall"?null:a.ocr[+v.slice(1)],ks=row?[row[1]]:Object.keys(U);let n=0,cc=0;
+    ks.forEach(k=>{const u=U[k];if(!u)return;n++;
+      ocrUc(x,u,k).forEach(c=>{const r=x.val.comps.find(q=>q.id===c.id);r.f[k].v=c.prev;cc++});
+      if(u.asset!==false&&String(x.specs[k]??"")===u.applied){x.specs[k]=u.prev;
+        if(u.col&&u.t===T.id&&!String(u.prev).trim()&&!ocrColUsed(T,k)){const i=T.cols.findIndex(q=>q.id===k);
+          if(i>=0){if(u.col==="added")T.cols.splice(i,1);else T.cols[i].hidden=true;cols=true}}}
+      delete x.ocrUndo[k]});
+    if(!n)return;if(!Object.keys(x.ocrUndo).length)delete x.ocrUndo;
+    if(cols){persist();$("specs").dataset.sig=""}if(cols||cc)renderMC(true);touch();
+    if(!row)toast(__L("↶ أُرجعت القيم السابقة لبيانات اللوحة"));return}
+  const rows=v==="all"?a.ocr:[a.ocr[+v]];
+  ocrAsk(rows,m=>{if(__dead||A[cur]!==a)return;const x=d(),r=ocrApply(x,typeOf(x),rows,m);
+    if(r.cols){persist();$("specs").dataset.sig=""}if(r.cols||r.comps)renderMC(true);touch();
+    if(m==="both")toast(__L("طُبّقت بيانات اللوحة على الأصل والمقارنات"));else if(m==="comps")toast(__L("طُبّقت بيانات اللوحة على المقارنات"))})};
 $("form").onsubmit=e=>e.preventDefault();
 
 function toast(t){const el=$("toast");el.textContent=t;el.classList.add("show");clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove("show"),1800)}
@@ -1300,7 +1508,7 @@ on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;
    g.addEventListener("keydown",e=>{const d=e.key==="ArrowDown"?16:e.key==="ArrowUp"?-16:0;if(!d)return;e.preventDefault();e.stopPropagation();L.th=Math.max(110,Math.min(700,(L.th||dsc.offsetHeight)+d));F.style.setProperty("--toph",L.th+"px");keep()});
    if(L.th)F.style.setProperty("--toph",L.th+"px")}
   new ResizeObserver(()=>apply()).observe(F);apply()})();
-$("vDone").onclick=e=>{e.stopPropagation();const x=d();if(!x.val)x.val={price:"",count:"",factor:""};x.val.done=!x.val.done;touch();renderVal();renderList();toast(x.val.done?__L("تم تحديد تقييم ")+A[cur].name+__L(" مكتملًا"):__L("أُرجع التقييم غير مكتمل"))};
+$("vDone").onclick=e=>{e.stopPropagation();const x=d();if(!x.val)x.val={price:"",count:"",factor:""};if(!x.val.done&&!mChosen(x)){needPick();return}x.val.done=!x.val.done;touch();renderVal();renderList();toast(x.val.done?__L("تم تحديد تقييم ")+A[cur].name+__L(" مكتملًا"):__L("أُرجع التقييم غير مكتمل"))};
 $("vopUse").onchange=e=>{const x=d();if(!x.val)x.val={price:"",count:"",factor:""};x.val.useF=e.target.checked;touch();renderVal();if(e.target.checked)$("vopF").focus()};
 $("vopF").oninput=e=>{const x=d();x.val.factor=e.target.value;const vf=$("vFactor");if(vf)vf.value=e.target.value;updOpinion(x);$("vRes").textContent=money(mktOf(x));renderCost(x)};
 $("vopF").onchange=touch;
@@ -1406,6 +1614,122 @@ $("layoutReset").onclick=()=>{try{flushPersist();writeLocal();
    try{HOST.setExpanded(on_)}catch(e){}requestAnimationFrame(()=>{["spHBar","mcHBar"].forEach(id=>{const b=$(id);if(b&&b.upd)b.upd()});["sp","mc","cs"].forEach(k=>{try{refitSoon(k)}catch(e){}})})};
  rb.onclick=()=>setE(!EXP);setE(EXP);
  $("railSave").onclick=()=>$("save").click();$("railNext").onclick=()=>$("saveNext").click()}
+// ---- تحسينات الاستخدام: تعديل/حذف من القائمة، التنقل بين الحقول، التحديد، الصور، الأسلوب (valuation_ux_patch) ----
+{const st=document.createElement("style");st.textContent=`
+::selection{background:#1d4ed8;color:#fff}
+input::selection,textarea::selection{background:#1d4ed8;color:#fff}
+table td input:not([type=checkbox]):not([type=radio]):focus,table td textarea:focus{outline:2px solid #1d4ed8 !important;outline-offset:-2px;background:#eff6ff !important;border-radius:4px}
+#vPick{display:none !important}
+.ux-mpick{display:inline-flex;align-items:center;gap:4px;margin-inline-start:6px;font-size:10.5px;font-weight:700;color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:999px;padding:1px 8px;white-space:nowrap;cursor:default}
+.vtabs:not(.need)+.ux-mpick{display:none}
+#assetList li{position:relative}
+#assetList .ux-acts{position:absolute;top:50%;transform:translateY(-50%);inset-inline-end:40px;display:flex;gap:3px;opacity:0;pointer-events:none;transition:opacity .12s}
+#assetList li:hover .ux-acts,#assetList li:focus-within .ux-acts,#assetList li.ux-cur .ux-acts{opacity:1;pointer-events:auto}
+#assetList .ux-acts button{width:24px;height:24px;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface);border-radius:6px;color:var(--muted);cursor:pointer;padding:0}
+#assetList .ux-acts button:hover,#assetList .ux-acts button:focus-visible{color:var(--accent-ink);border-color:var(--accent);outline:0}
+#assetList .ux-acts button.ux-d:hover,#assetList .ux-acts button.ux-d.armed{color:#fff;background:#dc2626;border-color:#dc2626}
+#assetList .ux-ed{display:flex;flex-direction:column;gap:5px;padding:7px 8px;border:1.5px solid var(--accent);border-radius:10px;background:var(--surface)}
+#assetList .ux-ed input,#assetList .ux-ed select{width:100%;font:inherit;font-size:12px;padding:4px 7px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--fg)}
+#assetList .ux-ed input:focus,#assetList .ux-ed select:focus{outline:2px solid #1d4ed8;outline-offset:-1px}
+#assetList .ux-ed .ux-eb{display:flex;gap:5px}
+#assetList .ux-ed .ux-eb button{flex:1;font:inherit;font-size:11.5px;font-weight:700;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer}
+#assetList .ux-ed .ux-eb button.ux-ok{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}`;SR.appendChild(st);
+ const vt=SR.querySelector(".vtabs");if(vt&&!SR.querySelector(".ux-mpick")){const c=document.createElement("span");c.className="ux-mpick";c.textContent=__L("حدد الأسلوب");vt.after(c)}}
+const UXI='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+let uxEditId=null,uxEditFocus=false;
+// حفظ اسم/مجلد أصل من القائمة (نفس منطق «⋯ ← حفظ» لكن لأي أصل)
+function uxSaveAsset(a,v,f){v=(v||"").trim();if(!v)return false;const moved=f!==a.city,renamed=v!==a.name;uxEditId=null;
+  if(!moved&&!renamed){renderList();return true}const old={name:a.name,city:a.city};
+  a.name=v;a.city=f;if(moved&&cityF!=="all")cityF=f;renderList();if(A[cur]===a){renderPhotos();renderData()}
+  toast(moved?`${__L("تم نقل")} ${v} ${__L("إلى")} ${f}`:__L("تم تحديث اسم الأصل"));
+  HOST.updateAsset(a.id,{name:renamed?v:undefined,folder:moved?f:undefined}).catch(err=>{a.name=old.name;a.city=old.city;renderList();if(A[cur]===a){renderPhotos();renderData()}toast(__L("تعذّر تحديث الأصل")+errMsg(err))});return true}
+// حذف أصل من القائمة (نفس منطق «⋯ ← حذف الأصل» لكن لأي أصل)
+function uxDelAsset(a){if(A.length<2){toast(__L("لا يمكن حذف آخر أصل في المشروع"));return}
+  const nm=a.name;if(A[cur]===a){if(rec)rec.stop();stopAudio()}if(uxEditId===a.id)uxEditId=null;
+  HOST.deleteAsset(a.id).then(()=>{const at=A.indexOf(a);if(at<0)return;const was=A[cur]===a;A.splice(at,1);
+    if(!was){if(at<cur)cur--;renderList()}else{cur=Math.min(at,A.length-1);let n=A.findIndex((b,i)=>i>=at&&inScope(b));if(n<0)n=A.findIndex(inScope);if(n<0)n=cur;select(n)}
+    toast(__L("نُقل")+" "+nm+" "+__L("إلى سلة المحذوفات"))})
+   .catch(err=>toast(__L("تعذّر حذف الأصل")+errMsg(err)))}
+function uxListDecor(){const ul=$("assetList");if(!ul)return;
+  ul.querySelectorAll("button.asset[data-i]").forEach(btn=>{const i=+btn.dataset.i,a=A[i],li=btn.parentElement;if(!a||!li)return;
+    li.classList.toggle("ux-cur",i===cur);
+    if(uxEditId&&a.id===uxEditId){li.innerHTML=`<div class="ux-ed" data-ux-i="${i}"><input class="ux-nm" aria-label="${__L("اسم الأصل")}" value="${esc(a.name)}"><select class="ux-fd" aria-label="${__L("المجلد")}">${CITIES.map(c=>`<option${c===a.city?" selected":""}>${esc(c)}</option>`).join("")}</select><div class="ux-eb"><button type="button" class="ux-ok">${__L("حفظ")}</button><button type="button" class="ux-no">${__L("إلغاء")}</button></div></div>`;
+      if(uxEditFocus){uxEditFocus=false;const inp=li.querySelector(".ux-nm");requestAnimationFrame(()=>{inp.focus();inp.select()})}return}
+    const box=document.createElement("span");box.className="ux-acts";
+    box.innerHTML=`<button type="button" class="ux-e" data-ux-i="${i}" title="${__L("تعديل الأصل")}" aria-label="${__L("تعديل الأصل")}">${UXI}<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></button><button type="button" class="ux-d" data-ux-i="${i}" title="${__L("حذف الأصل")}" aria-label="${__L("حذف الأصل")}">${UXI}<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>`;
+    li.appendChild(box)})}
+{const ul=$("assetList");
+ ul.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
+   if(t.classList.contains("ux-e")){e.stopPropagation();const a=A[+t.dataset.uxI];if(!a)return;uxEditId=a.id;uxEditFocus=true;renderList();return}
+   if(t.classList.contains("ux-d")){e.stopPropagation();const a=A[+t.dataset.uxI];if(a)arm(t,()=>uxDelAsset(a));return}
+   const ed=t.closest(".ux-ed");if(!ed)return;e.stopPropagation();const a=A[+ed.dataset.uxI];
+   if(t.classList.contains("ux-no")||!a){uxEditId=null;renderList();return}
+   if(t.classList.contains("ux-ok")&&!uxSaveAsset(a,ed.querySelector(".ux-nm").value,ed.querySelector(".ux-fd").value))ed.querySelector(".ux-nm").focus()});
+ ul.addEventListener("keydown",e=>{const ed=e.target.closest&&e.target.closest(".ux-ed");if(!ed)return;
+   if(e.key==="Escape"){e.preventDefault();e.stopPropagation();uxEditId=null;renderList();return}
+   if(e.key==="Enter"&&e.target.tagName!=="BUTTON"){e.preventDefault();e.stopPropagation();ed.querySelector(".ux-ok").click()}})}
+// التنقل بين حقول الجداول بالأسهم و Enter
+const UXF='input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range]):not([type=button]):not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly])';
+function uxFields(tr){return [...tr.querySelectorAll(UXF)].filter(el=>el.closest("tr")===tr&&el.closest("td")&&el.getClientRects().length)}
+function uxMid(el){const r=(el.closest("td")||el).getBoundingClientRect();return{l:r.left,r:r.right,c:(r.left+r.right)/2}}
+function uxEdge(el,key){if(el.selectionStart==null)return true;const v=el.value||"",s=el.selectionStart,e=el.selectionEnd;
+  if(!v.length||(s===0&&e===v.length))return true;if(s!==e)return false;
+  if(key==="ArrowUp")return el.tagName!=="TEXTAREA"||s===0;if(key==="ArrowDown")return el.tagName!=="TEXTAREA"||s===v.length;
+  const rtl=getComputedStyle(el).direction==="rtl",toStart=(key==="ArrowRight")===rtl;return toStart?s===0:s===v.length}
+function uxTarget(el,key){const tr=el.closest("tr"),tb=el.closest("table");if(!tr||!tb||tr.closest("thead"))return null;const me=uxMid(el);
+  if(key==="ArrowLeft"||key==="ArrowRight"){const fs=uxFields(tr).filter(f=>f!==el).map(f=>({f,m:uxMid(f)}));
+    const c=key==="ArrowRight"?fs.filter(o=>o.m.c>me.c+1).sort((a,b)=>a.m.c-b.m.c):fs.filter(o=>o.m.c<me.c-1).sort((a,b)=>b.m.c-a.m.c);return c.length?c[0].f:null}
+  const rows=[...tb.rows].filter(r=>!r.closest("thead")&&r.closest("table")===tb),k=rows.indexOf(tr),dir=key==="ArrowUp"?-1:1;
+  for(let j=k+dir;j>=0&&j<rows.length;j+=dir){const fs=uxFields(rows[j]);if(!fs.length)continue;
+    let best=null,bd=1e9;fs.forEach(f=>{const m=uxMid(f),ov=Math.min(m.r,me.r)-Math.max(m.l,me.l),dd=Math.abs(m.c-me.c);if(ov>0&&dd<bd){bd=dd;best=f}});if(best)return best}
+  return null}
+// قد يُعاد رسم الجدول عند مغادرة الحقل: نعيد إيجاد الهدف بموضعه (الجدول، الصف، ترتيب الحقل) ونركّز عليه.
+function uxGo(t){const tb=t.closest("table"),host=tb.closest("[id]"),tr=t.closest("tr"),ri=[...tb.rows].indexOf(tr),fi=uxFields(tr).indexOf(t),ti=host?[...host.querySelectorAll("table")].indexOf(tb):-1;
+  const find=()=>{if(t.isConnected)return t;if(!host||!host.isConnected||ti<0)return null;const tb2=host.querySelectorAll("table")[ti],tr2=tb2&&tb2.rows[ri];return tr2?uxFields(tr2)[fi]||null:null};
+  const go=()=>{const f=find();if(!f)return;if(SR.activeElement!==f){f.focus({preventScroll:true});try{f.select()}catch(e){}}f.scrollIntoView({block:"nearest",inline:"nearest"})};
+  go();requestAnimationFrame(go);setTimeout(go,80)}
+on(SR,"keydown",e=>{if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return;const el=e.composedPath()[0];
+  if(!el||!el.matches||!el.matches(UXF)||!el.closest("td"))return;
+  let key=e.key;if(key==="Enter"){if(el.tagName==="TEXTAREA")return;key=e.shiftKey?"ArrowUp":"ArrowDown"}else if(e.shiftKey)return;
+  if(!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(key))return;if(e.key!=="Enter"&&!uxEdge(el,key))return;
+  const t=uxTarget(el,key);if(!t)return;e.preventDefault();e.stopPropagation();uxGo(t)});
+// الصور: تجهيز صور الأصل الحالي وما حوله مسبقًا والاحتفاظ بها في ذاكرة الصفحة
+const UXIMG=[];let uxPT=0;
+function uxWarm(a){if(!a||!a.loaded||!a.photos||a.uxWarm)return;a.uxWarm=true;a.photos.slice(0,12).forEach(src=>{if(!src)return;const im=new Image();im.decoding="async";im.src=src;UXIMG.push(im)});if(UXIMG.length>160)UXIMG.splice(0,UXIMG.length-160)}
+function uxPrefetch(){clearTimeout(uxPT);uxPT=setTimeout(()=>{if(__dead)return;const a=A[cur];if(!a)return;const vis=A.filter(inScope),k=vis.indexOf(a);
+  [a,vis[k+1],vis[k+2],vis[k-1]].forEach(b=>{if(!b)return;if(b.loaded)uxWarm(b);else if(b.id&&!b.detailReq)loadDetail(b)})},500)}
+{const _rl=renderList;renderList=function(){const o=_rl.apply(this,arguments);try{uxListDecor();A.forEach(a=>{if(a.loaded&&!a.uxWarm&&(a===A[cur]||a.detailReq===false))uxWarm(a)})}catch(e){}return o}}
+// البحث كان مربوطًا بالدالة الأصلية مباشرة (‎oninput=renderList‎): يمر الآن بالنسخة الملفوفة
+$("q").oninput=()=>renderList();
+{const _se=select;select=function(i){if(A[i]&&uxEditId&&A[i].id!==uxEditId)uxEditId=null;const o=_se.apply(this,arguments);try{uxPrefetch()}catch(e){}return o}}
+// ---- أدوات إضافية: بحث ذكي، Alt+↑↓ بين الأصول، Ctrl+D، تلميح القيمة، عدد المقيَّم (valuation_tools_patch) ----
+// نص موحّد للبحث: بلا تشكيل/تطويل، همزات الألف = ا، ة = ه، ى/ئ = ي، ؤ = و، والأرقام العربية = لاتينية
+const uxN=s=>String(s??"").normalize("NFKC").replace(/[ً-ٰٟـ]/g,"").replace(/[أإآٱ]/g,"ا").replace(/ة/g,"ه").replace(/[ىئ]/g,"ي").replace(/ؤ/g,"و")
+  .replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).toLowerCase().replace(/\s+/g," ").trim();
+function uxFind(a,q){const words=uxN(q).split(" ").filter(Boolean);if(!words.length)return true;const x=stOf(a);
+  let hay=[a.name,a.city].join(" ");try{const T=typeOf(x);hay+=" "+(T&&T.name||"")}catch(e){}
+  try{hay+=" "+Object.values(x.specs||{}).map(v=>v==null?"":String(v)).join(" ")}catch(e){}
+  try{if(x.cond!=null&&CONDS[x.cond])hay+=" "+CONDS[x.cond][0]}catch(e){}
+  hay=uxN(hay);return words.every(w=>hay.includes(w))}
+// الأصل التالي/السابق بترتيب القائمة الظاهرة
+function uxAssetStep(dir){const ids=[...SR.querySelectorAll("#assetList button.asset[data-i]")].map(b=>+b.dataset.i);if(!ids.length)return;
+  const k=ids.indexOf(cur),n=k<0?(dir>0?ids[0]:ids[ids.length-1]):ids[k+dir];if(n==null||n===cur)return;
+  const ae=SR.activeElement;if(ae&&ae.blur)ae.blur();select(n);const b=SR.querySelector(`#assetList button.asset[data-i="${n}"]`);if(b)b.scrollIntoView({block:"nearest"})}
+// تلميح القيمة (يُحسب عند المرور فقط)
+function uxTip(a){const x=stOf(a);if(!mChosen(x))return a.name+" · "+__L("أسلوب التقييم")+": "+__L("غير محدد");
+  const m=methodOf(x),v=x.val||{},o=opinionFor(x,m),q=num(x.qty)??1,u=o==null?null:v.rnd!==false?Math.trunc(o+1e-9):r2(o);
+  return [a.name,__L("أسلوب التقييم")+": "+mName(x),__L("رأي قيمة الوحدة")+": "+money(u),__L("رأي القيمة النهائية")+": "+money(u==null?null:r2(u*q))].join("\n")}
+function uxValCount(){const el=$("progText");if(!el)return;const sc=A.filter(inScope);if(!sc.length)return;
+  const n=sc.filter(a=>{const v=stOf(a).val;return !!(v&&v.done)}).length;el.textContent+=` · ${__L("قُيّم")} ${n} ${__L("من")} ${sc.length}`}
+{const ul=$("assetList");ul.addEventListener("mouseover",e=>{const b=e.target.closest&&e.target.closest("button.asset[data-i]");if(!b||b.dataset.uxTip==="1")return;
+   const a=A[+b.dataset.i];if(!a)return;try{b.title=uxTip(a);b.dataset.uxTip="1"}catch(err){}})}
+{const _rl=renderList;renderList=function(){const o=_rl.apply(this,arguments);try{uxValCount()}catch(e){}return o}}
+// على مستوى المستند (المرحلة الأولى) حتى يعمل الاختصار والتركيز خارج حقول الصفحة أيضًا
+on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected||e.defaultPrevented||e.isComposing)return;if(typeof lbOpen==="function"&&lbOpen())return;
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&(e.key==="ArrowDown"||e.key==="ArrowUp")){if(SR.querySelector(".ux-ed"))return;e.preventDefault();e.stopPropagation();uxAssetStep(e.key==="ArrowDown"?1:-1);return}
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&(e.key==="d"||e.key==="D"||e.code==="KeyD")){const el=e.composedPath()[0];
+    if(!el||!el.matches||!el.matches(UXF)||!el.closest("td"))return;const src=uxTarget(el,"ArrowUp");if(!src||src.value===el.value)return;
+    e.preventDefault();e.stopPropagation();el.value=src.value;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));uxGo(el)}},true);
 function destroy(){if(__dead)return;__dead=true;
   try{flushPersist();writeLocal()}catch(e){}
   try{const st=JSON.stringify(setObj());clearTimeout(setT);if(st!==lastSet)HOST.saveSettings(JSON.parse(st)).catch(()=>{})}catch(e){}
