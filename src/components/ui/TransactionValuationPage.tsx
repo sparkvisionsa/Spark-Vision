@@ -62,6 +62,7 @@ import {
   Scale,
   UserPlus,
   Copy,
+  Send,
 } from "lucide-react";
 
 // ─── Map Picker (lazy-loaded, same as SettlementComparison) ──────────────────
@@ -175,6 +176,7 @@ const T = {
     btnView: "عرض",
     btnPdf: "تحميل PDF",
     btnMessages: "ملاحظات",
+    btnSubmitTaqeem: "الإرسال إلى تقييم",
     region: "المنطقة",
     city: "المدينة",
     neighborhood: "الحي",
@@ -392,6 +394,7 @@ const T = {
     btnView: "View",
     btnPdf: "Download PDF",
     btnMessages: "Notes",
+    btnSubmitTaqeem: "Submit to Taqeem",
     region: "Region",
     city: "City",
     neighborhood: "Neighborhood",
@@ -3359,6 +3362,16 @@ export function TransactionEvaluationPage({
             }}
           /> : null}
           {can("transactions.access") ? <ActionButton icon={<MessageSquare size={14} />} label={t.btnMessages} accent="#0891b2" onClick={() => onOpenNotes?.(transactionId, requester)} /> : null}
+          <ActionButton
+            icon={<Send size={14} />}
+            label={t.btnSubmitTaqeem}
+            accent="#16a34a"
+            onClick={() => {
+              // Opens the Value Tech desktop app (it registers the valuetech:// scheme).
+              window.location.href = "valuetech://open";
+              showStatusMsg("ok", lang === "ar" ? "جارٍ فتح تطبيق Value Tech..." : "Opening Value Tech...");
+            }}
+          />
         </div>
       </div>
     </div>
