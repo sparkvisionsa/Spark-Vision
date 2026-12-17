@@ -60,7 +60,7 @@ import { MvUnsavedSaveCoach } from "./mv-unsaved-save-coach";
 import type { MvProject, MvProjectReportData, MvSubProject } from "./types";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
 import { MvWorkflowPageFrame, MvWorkflowPageScrollBody } from "./mv-workflow-page-frame";
-import { invalidateMvApiCache, isMvAbortError, mvErrorMessage, mvFetchJson } from "./mv-api-client";
+import { invalidateMvApiCache, isMvAbortError, mvErrorMessage, mvFetchJson, peekMvApiCache } from "./mv-api-client";
 import {
   loadProjectSummarySafe,
   readProjectSummaryCache,
@@ -175,6 +175,11 @@ const EMPTY_REPORT_DATA: MvProjectReportData = {
   customSections: [],
 };
 
+/** «/api/company/report-defaults» من التخزين المؤقت المشترك (نفس مفتاح صفحة المشاريع) إن كان حديثًا. */
+function cachedReportDefaults() {
+  return peekMvApiCache<{ reportDefaults?: { reportDataModels?: unknown } }>("machine-valuation:report-preparers");
+}
+
 function normalizeReportData(
   data: MvProjectReportData | undefined | null,
   project?: Pick<MvProject, "referenceNumber" | "displayNumber"> | null,
@@ -284,10 +289,11 @@ export default function MvReportDataWorkspace({ projectId }: MvReportDataWorkspa
   const [preparerOptions, setPreparerOptions] = useState<MvReportPreparerOption[]>([]);
   const [preparersLoading, setPreparersLoading] = useState(true);
   const [preparersLoaded, setPreparersLoaded] = useState(false);
+  // نماذج الشركة من التخزين المؤقت إن وُجدت (مثلًا بعد «مشروع جديد»): تُعرض بيانات التقرير فورًا بلا شاشة تحميل.
   const [reportDataModels, setReportDataModels] = useState<MvReportDataModel[]>(() =>
-    normalizeReportDataModels(null),
+    normalizeReportDataModels(cachedReportDefaults()?.reportDefaults?.reportDataModels ?? null),
   );
-  const [reportDataModelsLoaded, setReportDataModelsLoaded] = useState(false);
+  const [reportDataModelsLoaded, setReportDataModelsLoaded] = useState(() => cachedReportDefaults() != null);
   const [modelChoiceOpen, setModelChoiceOpen] = useState(false);
   const [pendingModelId, setPendingModelId] = useState("");
   // يبدأ نموذج المشروع المبسط مطوياً دائماً، حتى عند العودة إلى مشروع يحتوي
@@ -525,7 +531,9 @@ export default function MvReportDataWorkspace({ projectId }: MvReportDataWorkspa
     // This workspace can stay mounted while the route changes. Do not let
     // models (or an already open picker) from the previous project decide the
     // initial state of the next one.
-    setReportDataModelsLoaded(false);
+    const cached = cachedReportDefaults();
+    if (cached) setReportDataModels(normalizeReportDataModels(cached.reportDefaults?.reportDataModels));
+    setReportDataModelsLoaded(cached != null);
     setModelChoiceOpen(false);
     setPendingModelId("");
     setPreparersLoading(true);

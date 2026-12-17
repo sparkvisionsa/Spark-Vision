@@ -18,7 +18,74 @@ export type ReportImageOrientation = "auto" | "landscape" | "portrait";
 export type ReportImageTextSize = "large" | "medium" | "small";
 export type ReportImageApproach = "auto" | "market" | "cost" | "both";
 export type ReportImageMode = "combined" | "perAsset";
-export type ReportImageColumnSizing = "balanced" | "content";
+/** smart: عرض كل عمود يُحسب من قياس نصوصه وأرقامه فعلًا (لا تنكسر القيم داخل الكلمة). */
+export type ReportImageColumnSizing = "smart" | "balanced" | "content";
+export type ReportImagePctPlacement = "below" | "column";
+
+export const DEFAULT_HEADER_COLOR = "#0C447C";
+
+/** درجات الكثافة الجاهزة: حشوة الحقول، ارتفاع السطر، هامش الصورة، المسافة بين الجداول. */
+export const REPORT_IMAGE_DENSITY = {
+  tight: { cellPadY: 2, cellPadX: 3, lineHeight: 115, pagePadding: 6, sectionGap: 4 },
+  compact: { cellPadY: 4, cellPadX: 4, lineHeight: 125, pagePadding: 10, sectionGap: 6 },
+  normal: { cellPadY: 7, cellPadX: 6, lineHeight: 145, pagePadding: 16, sectionGap: 9 },
+  relaxed: { cellPadY: 10, cellPadX: 9, lineHeight: 155, pagePadding: 24, sectionGap: 14 },
+} as const;
+export type ReportImageDensity = keyof typeof REPORT_IMAGE_DENSITY;
+export const DEFAULT_DENSITY: ReportImageDensity = "tight";
+
+export const REPORT_IMAGE_LIMITS = {
+  cellPadY: [0, 14],
+  cellPadX: [0, 14],
+  lineHeight: [105, 170],
+  pagePadding: [0, 40],
+  sectionGap: [0, 24],
+  photoScale: [50, 200],
+  tableScale: [60, 130],
+  tableWidthPercent: [60, 100],
+} as const;
+
+const clampTo = (value: unknown, [min, max]: readonly [number, number], fallback: number) => {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
+
+export const isHexColor = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
+/** يصحّح القيم المحفوظة القديمة أو التالفة حتى لا تكسر الرسم. */
+export function sanitizeReportImageOptions(o: ReportImageOptions): ReportImageOptions {
+  const d = REPORT_IMAGE_DENSITY[DEFAULT_DENSITY];
+  const L = REPORT_IMAGE_LIMITS;
+  return {
+    ...o,
+    columnSizing: o.columnSizing === "balanced" || o.columnSizing === "content" ? o.columnSizing : "smart",
+    pctPlacement: o.pctPlacement === "column" ? "column" : "below",
+    headerColor: isHexColor(o.headerColor) ? o.headerColor : DEFAULT_HEADER_COLOR,
+    zebra: o.zebra !== false,
+    cellPadY: clampTo(o.cellPadY, L.cellPadY, d.cellPadY),
+    cellPadX: clampTo(o.cellPadX, L.cellPadX, d.cellPadX),
+    lineHeight: clampTo(o.lineHeight, L.lineHeight, d.lineHeight),
+    pagePadding: clampTo(o.pagePadding, L.pagePadding, d.pagePadding),
+    sectionGap: clampTo(o.sectionGap, L.sectionGap, d.sectionGap),
+    photoScale: clampTo(o.photoScale, L.photoScale, 100),
+    tableScale: clampTo(o.tableScale, L.tableScale, 100),
+    tableWidthPercent: clampTo(o.tableWidthPercent, L.tableWidthPercent, 100),
+  };
+}
+
+/** الدرجة الجاهزة المطابقة للقيم الحالية، أو null إن عُدّلت يدويًا. */
+export function densityOf(o: ReportImageOptions): ReportImageDensity | null {
+  for (const [key, preset] of Object.entries(REPORT_IMAGE_DENSITY) as Array<[ReportImageDensity, (typeof REPORT_IMAGE_DENSITY)[ReportImageDensity]]>) {
+    if (
+      preset.cellPadY === o.cellPadY &&
+      preset.cellPadX === o.cellPadX &&
+      preset.lineHeight === o.lineHeight &&
+      preset.pagePadding === o.pagePadding &&
+      preset.sectionGap === o.sectionGap
+    ) return key;
+  }
+  return null;
+}
 
 export interface ReportImageOptions {
   mode: ReportImageMode;
@@ -36,6 +103,23 @@ export interface ReportImageOptions {
   containCellValues: boolean;
   /** توحيد نسب التعديل بالأسود بدل الأخضر للزيادة والأحمر للنقصان. */
   blackAdjustments: boolean;
+  /** مكان نسبة التعديل في جدول المقارنات: تحت القيمة في الخلية نفسها، أو عمود مستقل بجانبها. */
+  pctPlacement: ReportImagePctPlacement;
+  /** لون رأس الجداول والترويسة (الافتراضي الأزرق الداكن). */
+  headerColor: string;
+  /** تظليل الصفوف الزوجية بالرمادي الفاتح. */
+  zebra: boolean;
+  /** الحشوة الرأسية والأفقية داخل الحقول (بكسل). */
+  cellPadY: number;
+  cellPadX: number;
+  /** ارتفاع السطر داخل الحقول (×100). */
+  lineHeight: number;
+  /** هامش الصورة حول المحتوى (بكسل). */
+  pagePadding: number;
+  /** المسافة بين الجداول والأقسام (بكسل). */
+  sectionGap: number;
+  /** حجم صورة الأصل نسبةً إلى حجمها الافتراضي. */
+  photoScale: number;
   show: {
     title: boolean;
     assetName: boolean;
@@ -73,9 +157,14 @@ export function defaultReportImageOptions(model?: AssetReportModel | null): Repo
     title: "",
     tableScale: 100,
     tableWidthPercent: 100,
-    columnSizing: "balanced",
+    columnSizing: "smart",
     containCellValues: true,
     blackAdjustments: false,
+    pctPlacement: "below",
+    headerColor: DEFAULT_HEADER_COLOR,
+    zebra: true,
+    ...REPORT_IMAGE_DENSITY[DEFAULT_DENSITY],
+    photoScale: 100,
     show: {
       title: true,
       assetName: true,
@@ -167,59 +256,102 @@ function costText(cell: AssetReportCostCell): string {
 
 /* ───────── التصميم ───────── */
 
-const NAVY = "#0C447C";
 const INK = "#0a1f33";
+
+/* ألوان الترويسة: الافتراضي يطابق التصميم الأصلي تمامًا، وأي لون آخر تُشتق درجاته منه. */
+type Rgb = [number, number, number];
+const rgbOf = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+const hexOf = (c: Rgb) => `#${c.map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("")}`;
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => a[i]! + (b[i]! - a[i]!) * t) as Rgb;
+const WHITE: Rgb = [255, 255, 255];
+const BLACK: Rgb = [0, 0, 0];
+function luminance([r, g, b]: Rgb) {
+  const ch = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+}
+const inkOn = (c: Rgb) => (luminance(c) > 0.42 ? INK : "#ffffff");
+
+/** متغيرات CSS للون الترويسة المختار (لا شيء للون الافتراضي). */
+export function headerColorVars(hex: string): Record<string, string> {
+  if (!/^#[0-9a-f]{6}$/i.test(hex) || hex.toLowerCase() === DEFAULT_HEADER_COLOR.toLowerCase()) return {};
+  const c = rgbOf(hex);
+  const ink = inkOn(c);
+  const group = mix(c, WHITE, 0.2);
+  const deep = mix(c, BLACK, 0.25);
+  const light = ink !== "#ffffff";
+  return {
+    "--rp-accent": hexOf(c),
+    "--rp-accent-ink": ink,
+    "--rp-accent-text": luminance(c) > 0.3 ? hexOf(mix(c, BLACK, 0.5)) : hexOf(c),
+    "--rp-accent-group": hexOf(group),
+    "--rp-accent-group-ink": inkOn(group),
+    "--rp-accent-deep": hexOf(deep),
+    "--rp-accent-deep-ink": inkOn(deep),
+    "--rp-accent-soft": hexOf(mix(c, WHITE, 0.89)),
+    "--rp-accent-softer": hexOf(mix(c, WHITE, 0.91)),
+    "--rp-accent-tint": hexOf(mix(c, WHITE, 0.93)),
+    "--rp-accent-muted": light ? "rgba(10,31,51,.72)" : "rgba(255,255,255,.82)",
+    "--rp-th-line": light ? "rgba(10,31,51,.14)" : "rgba(255,255,255,.18)",
+  };
+}
 
 function sheetCss(font: string, dir: "rtl" | "ltr") {
   return `
-.rp{--rp-table-scale:1;--rp-table-width:100%;background:#fff;color:#0f172a;font-family:${font};direction:${dir};padding:26px 30px 18px;box-sizing:border-box;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+.rp{--rp-table-scale:1;--rp-table-width:100%;--rp-pad-y:7px;--rp-pad-x:6px;--rp-lh:1.45;--rp-gap:9px;--rp-photo:1;--rp-accent:#0C447C;--rp-accent-ink:#fff;--rp-accent-text:#0C447C;--rp-accent-group:#2f6aa3;--rp-accent-group-ink:#fff;--rp-accent-deep:#09345f;--rp-accent-deep-ink:#fff;--rp-accent-soft:#e8f1fb;--rp-accent-softer:#eaf2fb;--rp-accent-tint:#eef5fc;--rp-accent-muted:#cfe0f3;--rp-th-line:rgba(255,255,255,.18);background:#fff;color:#0f172a;font-family:${font};direction:${dir};padding:26px 30px 18px;box-sizing:border-box;font-size:14px;line-height:var(--rp-lh);-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
 .rp *{box-sizing:border-box}
 .rp .n{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
-.rp .hd{display:flex;align-items:stretch;gap:14px;padding-bottom:11px;border-bottom:3px solid ${NAVY}}
+.rp .hd{display:flex;align-items:stretch;gap:14px;padding-bottom:11px;border-bottom:3px solid var(--rp-accent)}
 .rp .hd.c{padding-bottom:10px;border-bottom-width:2px}
-.rp .ph{width:112px;height:84px;border-radius:10px;object-fit:cover;border:1px solid #dbe3ea;flex:none;background:#f1f5f9}
+.rp .ph{width:calc(112px * var(--rp-photo));height:calc(84px * var(--rp-photo));border-radius:10px;object-fit:cover;border:1px solid #dbe3ea;flex:none;background:#f1f5f9}
 .rp .ttl{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:5px}
-.rp .kick{font-size:12px;font-weight:700;color:${NAVY};letter-spacing:0}
+.rp .kick{font-size:12px;font-weight:700;color:var(--rp-accent-text);letter-spacing:0}
 .rp h1{margin:0;font-size:20px;font-weight:700;color:${INK};line-height:1.3}
 .rp .hd.c h1{font-size:17px}
 .rp .chips{display:flex;flex-wrap:wrap;gap:6px}
 .rp .chip{font-size:12px;color:#334155;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:999px;padding:2px 10px;white-space:nowrap}
 .rp .chip b{font-weight:700;color:${INK};unicode-bidi:plaintext}
-.rp .badge{flex:none;align-self:center;text-align:center;border-radius:12px;background:${NAVY};color:#fff;padding:8px 14px;min-width:130px}
+.rp .badge{flex:none;align-self:center;text-align:center;border-radius:12px;background:var(--rp-accent);color:var(--rp-accent-ink);padding:8px 14px;min-width:130px}
 .rp .badge small{display:block;font-size:11px;opacity:.85;font-weight:500}
 .rp .badge b{display:block;font-size:15px;font-weight:700;margin-top:2px}
 .rp .sec{margin-top:14px}
-.rp .sec>h2{margin:0 0 7px;font-size:14.5px;font-weight:700;color:${NAVY};display:flex;align-items:center;gap:8px}
-.rp .sec>h2:before{content:"";width:4px;height:15px;border-radius:2px;background:${NAVY};flex:none}
+.rp .sec>h2{margin:0 0 calc(3px + var(--rp-gap) * .45);font-size:14.5px;font-weight:700;color:var(--rp-accent-text);display:flex;align-items:center;gap:8px}
+.rp .sec>h2:before{content:"";width:4px;height:15px;border-radius:2px;background:var(--rp-accent);flex:none}
 .rp .sec>h2 em{font-style:normal;font-size:11.5px;font-weight:500;color:#64748b}
 .rp table{width:var(--rp-table-width);margin-inline:auto;border-collapse:separate;border-spacing:0;border:1px solid #cfd8e1;border-radius:10px;overflow:hidden;table-layout:fixed;font-size:calc(14px * var(--rp-table-scale))}
-.rp th{background:${NAVY};color:#fff;font-weight:600;font-size:calc(12.5px * var(--rp-table-scale));line-height:1.3;padding:calc(7px * var(--rp-table-scale)) calc(6px * var(--rp-table-scale));text-align:center;vertical-align:middle;word-wrap:break-word}
-.rp th+th{border-inline-start:1px solid rgba(255,255,255,.18)}
-.rp td{padding:calc(7px * var(--rp-table-scale)) calc(6px * var(--rp-table-scale));text-align:center;vertical-align:middle;border-top:1px solid #e3e9ef;word-wrap:break-word;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.rp th{background:var(--rp-accent);color:var(--rp-accent-ink);font-weight:600;font-size:calc(12.5px * var(--rp-table-scale));line-height:max(1.05,calc(var(--rp-lh) - .15));padding:var(--rp-pad-y) var(--rp-pad-x);text-align:center;vertical-align:middle;word-wrap:break-word}
+.rp th+th{border-inline-start:1px solid var(--rp-th-line)}
+.rp td{padding:var(--rp-pad-y) var(--rp-pad-x);text-align:center;vertical-align:middle;border-top:1px solid #e3e9ef;word-wrap:break-word;overflow-wrap:anywhere;unicode-bidi:plaintext}
 .rp h1,.rp .v,.rp .nt{unicode-bidi:plaintext}
 .rp td+td{border-inline-start:1px solid #eef2f6}
-.rp .band+.band{margin-top:8px}
+.rp .band+.band{margin-top:max(0px,calc(var(--rp-gap) - 1px))}
 .rp .band td{font-weight:600;color:${INK};background:#fff}
 .rp .band td.name{text-align:start;font-weight:700}
 .rp .band td.m{color:#94a3b8;font-weight:500}
-.rp .band th.g{background:#2f6aa3}
+.rp .band th.g{background:var(--rp-accent-group);color:var(--rp-accent-group-ink)}
 .rp .band td.ov{background:#fffbeb}
-.rp .band th.fin,.rp .band td.fin{background:#e8f1fb;color:${INK}}
-.rp .band th.fin{background:#09345f;color:#fff}
+.rp .band th.fin,.rp .band td.fin{background:var(--rp-accent-soft);color:${INK}}
+.rp .band th.fin{background:var(--rp-accent-deep);color:var(--rp-accent-deep-ink)}
 .rp table.cmp{table-layout:auto}
 .rp .cmp th,.rp .cmp td{overflow-wrap:normal;word-break:normal}
 .rp .cmp td .k,.rp .cmp .nw{white-space:nowrap}
+.rp .cmp thead tr+tr th{font-size:calc(11px * var(--rp-table-scale));font-weight:600;background:var(--rp-accent-group);color:var(--rp-accent-group-ink);border-top:1px solid var(--rp-th-line);border-inline-start:1px solid var(--rp-th-line);padding-block:max(1px,calc(var(--rp-pad-y) * .55))}
+.rp .cmp td.kc{white-space:nowrap;padding-inline:max(2px,calc(var(--rp-pad-x) * .7))}
+.rp .cmp td.kc .k{margin-top:0}
 .rp.columns-balanced table.cmp,.rp.columns-balanced table.all{table-layout:fixed}
 .rp.columns-content table{table-layout:auto}
 .rp.contain-values th,.rp.contain-values td{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
 .rp.contain-values .cmp .nw,.rp.contain-values .cmp td .k{white-space:normal}
+.rp.contain-values .cmp td.kc .k{white-space:nowrap}
 .rp.free-values th,.rp.free-values td{overflow-wrap:normal;word-break:normal}
-.rp .cmp tbody tr:nth-child(even) td{background:#f8fafc}
-.rp .cmp tr.sub td{background:#eaf2fb !important;font-weight:700;color:${INK}}
+.rp:not(.no-zebra) .cmp tbody tr:nth-child(even) td{background:#f8fafc}
+.rp .cmp tr.sub td{background:var(--rp-accent-softer) !important;font-weight:700;color:${INK}}
 .rp .cmp tr.sub td.lb{font-size:calc(11.5px * var(--rp-table-scale));white-space:nowrap;overflow-wrap:normal}
 .rp .cmp tr.adp td{background:#ecfdf5 !important}
 .rp .cmp td.d{text-align:start;font-size:calc(12.5px * var(--rp-table-scale))}
-.rp .cmp td.use{font-weight:700;color:${INK};box-shadow:inset 0 -2px 0 ${NAVY}}
+.rp .cmp td.use{font-weight:700;color:${INK};box-shadow:inset 0 -2px 0 var(--rp-accent)}
 .rp .cmp td.u{font-size:calc(11px * var(--rp-table-scale));color:#475569;word-break:break-all;overflow-wrap:anywhere;text-align:start;max-width:170px}
 .rp .cmp .v{display:block}
 .rp .cmp .k{display:inline-block;margin-top:2px;font-size:calc(11px * var(--rp-table-scale));font-weight:700;border-radius:999px;padding:0 7px;background:#f1f5f9;color:#475569}
@@ -239,27 +371,27 @@ function sheetCss(font: string, dir: "rtl" | "ltr") {
 .rp .ob{flex:1;min-width:0;border:1px solid #dbe3ea;border-radius:11px;padding:9px 12px;background:#fff}
 .rp .ob small{display:block;font-size:11.5px;color:#64748b;font-weight:500}
 .rp .ob b{display:block;font-size:17px;font-weight:700;color:${INK};margin-top:2px}
-.rp .ob.fin{background:${NAVY};border-color:${NAVY};flex:1.35}
-.rp .ob.fin small{color:#cfe0f3}
-.rp .ob.fin b{color:#fff;font-size:20px}
+.rp .ob.fin{background:var(--rp-accent);border-color:var(--rp-accent);flex:1.35}
+.rp .ob.fin small{color:var(--rp-accent-muted)}
+.rp .ob.fin b{color:var(--rp-accent-ink);font-size:20px}
 .rp .ob .cur{font-size:11.5px;font-weight:500;margin-inline-start:4px;opacity:.8}
 .rp .wd{margin-top:7px;font-size:12.5px;color:#334155;background:#f8fafc;border-radius:9px;padding:6px 12px;border:1px solid #e2e8f0}
 .rp .wd b{color:${INK}}
 .rp .nt{font-size:12.5px;color:#334155;white-space:pre-wrap;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;background:#fcfdfe}
 .rp .ft{margin-top:12px;padding-top:7px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:12px;font-size:11px;color:#64748b}
 .rp table.all{table-layout:auto}
-.rp .all th,.rp .all td{padding:7px 6px;overflow-wrap:anywhere;word-break:normal}
-.rp .all tbody tr:nth-child(even) td{background:#f8fafc}
-.rp .all td.name{text-align:start;font-weight:700;color:${INK};min-width:150px}
-.rp .all td.txt{text-align:start;min-width:64px}
-.rp .all td.total{font-weight:700;color:${INK};background:#eef5fc}
-.rp .aph{width:58px;height:42px;border-radius:6px;object-fit:cover;border:1px solid #dbe3ea;background:#f1f5f9;display:block;margin:auto}
+.rp .all th,.rp .all td{padding:var(--rp-pad-y) var(--rp-pad-x);overflow-wrap:anywhere;word-break:normal}
+.rp:not(.no-zebra) .all tbody tr:nth-child(even) td{background:#f8fafc}
+.rp .all td.name{text-align:start;font-weight:700;color:${INK};min-width:calc(90px + var(--rp-pad-x) * 10)}
+.rp .all td.txt{text-align:start;min-width:calc(40px + var(--rp-pad-x) * 4)}
+.rp .all td.total{font-weight:700;color:${INK};background:var(--rp-accent-tint)}
+.rp .aph{width:calc(58px * var(--rp-photo));height:calc(42px * var(--rp-photo));border-radius:6px;object-fit:cover;border:1px solid #dbe3ea;background:#f1f5f9;display:block;margin:auto}
 .rp .group .sec{margin-top:7px}
 .rp.per-asset{padding:16px 18px 12px}
 .rp.per-asset .hd{gap:11px;padding-bottom:8px}
-.rp.per-asset .ph{width:104px;height:78px;border-radius:8px}
-.rp.per-asset .sec{margin-top:9px}
-.rp.per-asset .opinion-top{margin-top:8px}
+.rp.per-asset .ph{width:calc(104px * var(--rp-photo));height:calc(78px * var(--rp-photo));border-radius:8px}
+.rp.per-asset .sec{margin-top:var(--rp-gap)}
+.rp.per-asset .opinion-top{margin-top:max(0px,calc(var(--rp-gap) - 1px))}
 .rp.per-asset .opinion-top>h2{display:none}
 .rp.per-asset .opinion-top .ob{padding:7px 10px;border-radius:8px}
 .rp.per-asset .opinion-top .ob b{font-size:16px}
@@ -268,7 +400,21 @@ function sheetCss(font: string, dir: "rtl" | "ltr") {
 .rp.per-asset .ft{margin-top:8px;padding-top:5px}
 .rp.combined-summary,.rp.combined-detail{padding:14px 16px 12px}
 .rp.combined-summary .sec:first-of-type,.rp.combined-detail .sec:first-of-type{margin-top:0}
-.rp.combined-detail .sec{margin-top:9px}
+.rp.combined-detail .sec{margin-top:var(--rp-gap)}
+.rp .ci{display:block}
+.rp table.smart-fit th,.rp table.smart-fit td{white-space:normal;overflow-wrap:normal;word-break:normal;max-width:none;min-width:0}
+.rp table.smart-fit .ci{white-space:normal;overflow-wrap:break-word;word-break:normal}
+.rp table.smart-fit .ci .nw{white-space:normal}
+.rp table.smart-fit .ci.fit-nw,.rp table.smart-fit .ci.fit-nw *,.rp table.smart-fit .ci .n,.rp table.smart-fit .ci .k{white-space:nowrap}
+.rp table.smart-fit td.u .ci{word-break:break-all;overflow-wrap:anywhere}
+.rp table.fit-measure{table-layout:auto !important;width:max-content !important;max-width:none !important}
+.rp table.fit-measure th,.rp table.fit-measure td{max-width:none !important;min-width:0 !important}
+.rp table.fit-measure .ci,.rp table.fit-measure .ci *{white-space:nowrap !important;overflow-wrap:normal !important;word-break:normal !important}
+.rp table.fit-measure .ci{display:inline-block;width:max-content}
+.rp table.fit-measure.fit-min .ci,.rp table.fit-measure.fit-min .ci *{white-space:normal !important}
+.rp table.fit-measure.fit-min .ci{width:min-content}
+.rp table.fit-measure.fit-min .ci .n,.rp table.fit-measure.fit-min .ci .k{white-space:nowrap !important}
+.rp table.fit-measure.fit-min td.u .ci{word-break:break-all !important}
 `;
 }
 
@@ -291,6 +437,8 @@ const num = (text: string, cls = "n") => h("span", cls, text);
 function bands(
   cells: Array<{ label: string; value: Node | string; th?: string; td?: string }>,
   perRow: number,
+  /** حقول فارغة تكمل الشريحة الأخيرة لتطابق أعمدة ما قبلها (غير مطلوبة مع العرض الذكي). */
+  fill = true,
 ): HTMLElement[] {
   const out: HTMLElement[] = [];
   // توزيع متوازن: 9 أعمدة على صفين = 5 + 4 بدل 8 + 1
@@ -308,7 +456,7 @@ function bands(
       body.append(h("td", c.td ?? null, c.value));
     });
     // الشريحة الأخيرة الأقصر تبقى بعرض أعمدة الشرائح السابقة
-    for (let k = slice.length; k < Math.min(perRow, cells.length); k += 1) {
+    for (let k = slice.length; fill && k < Math.min(perRow, cells.length); k += 1) {
       cg.append(h("col"));
       head.append(h("th", null));
       body.append(h("td", null));
@@ -377,14 +525,61 @@ function header(ctx: RenderContext, asset: AssetReportAsset, m: AssetReportMetho
   return h("div", cont ? "hd c" : "hd", photo, showTitleArea ? ttl : null, badge);
 }
 
+/** مفتاح مقارنة العناوين: «الكمية» و«الكمية :» و«  الكمية» عمود واحد. */
+export const normLabel = (label: string) =>
+  label.replace(/[‎‏؜]/g, "").replace(/[\s:：]+/g, " ").trim().toLowerCase();
+
+type SpecCol = AssetReportAsset["spec"][number];
+interface SpecSkip {
+  kinds?: string[];
+  ids?: Iterable<string>;
+  labels?: Iterable<string>;
+}
+
+/**
+ * أعمدة بيانات الأصل بلا تكرار: عمود واحد لكل عنوان (حتى لو تكرر في إعدادات الفئة بمعرّفين)،
+ * مع استبعاد ما يظهر في مكان آخر من الصورة نفسها (الكمية في رأي القيمة، السنة والحالة في جدول التكلفة…).
+ */
+function specColumns(asset: AssetReportAsset, o: ReportImageOptions, skip: SpecSkip = {}): SpecCol[] {
+  const ids = new Set(skip.ids ?? []);
+  const labels = new Set([...(skip.labels ?? [])].map(normLabel));
+  const seen = new Set<string>();
+  return asset.spec.filter((c) => {
+    if (o.hideSpec.includes(c.id) || ids.has(c.id) || skip.kinds?.includes(c.kind)) return false;
+    const key = normLabel(c.label) || c.id;
+    if (labels.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** أعمدة متحدة عبر عدة أصول حسب العنوان، مع كل المعرّفات التي تحمل العنوان نفسه. */
+export function groupColumnsByLabel(list: Array<{ key: string; label: string }>) {
+  const out: Array<{ key: string; label: string; keys: string[] }> = [];
+  const byLabel = new Map<string, (typeof out)[number]>();
+  for (const item of list) {
+    const norm = normLabel(item.label) || item.key;
+    const found = byLabel.get(norm);
+    if (found) {
+      if (!found.keys.includes(item.key)) found.keys.push(item.key);
+      continue;
+    }
+    const group = { key: item.key, label: item.label, keys: [item.key] };
+    byLabel.set(norm, group);
+    out.push(group);
+  }
+  return out;
+}
+
 function specBlock(
   ctx: RenderContext,
   asset: AssetReportAsset,
   o: ReportImageOptions,
   perRow: number,
   singleRow = false,
+  skip: SpecSkip = {},
 ): Block | null {
-  const cols = asset.spec.filter((c) => !o.hideSpec.includes(c.id));
+  const cols = specColumns(asset, o, skip);
   const cells = cols.map((c) => ({
     label: c.label,
     value: c.value ? c.value : DASH,
@@ -408,14 +603,16 @@ function specBlock(
       ctx.L("بيانات الأصل", "Asset data"),
       cont && o.mode === "perAsset" ? ctx.L("(تابع)", "(continued)") : null,
     );
-    bands(cells.slice(from * perRow, to * perRow), perRow).forEach((b) => {
+    bands(cells.slice(from * perRow, to * perRow), perRow, o.columnSizing !== "smart").forEach((b) => {
       b.classList.add("spec-data");
-      if (singleRow) {
+      // العرض الذكي يقيس الحقول ويصغّر الخط عند الحاجة فقط، فلا يُصغَّر مسبقًا حسب عدد الأعمدة.
+      if (singleRow && o.columnSizing !== "smart") {
         b.classList.add("landscape-single");
         const fontSize = Math.max(8, Math.min(12.5, 108 / Math.max(1, cells.length)));
         b.querySelectorAll<HTMLElement>("th,td").forEach((cell) => {
           cell.style.fontSize = `calc(${fontSize}px * var(--rp-table-scale))`;
-          cell.style.paddingInline = cells.length > 10 ? "3px" : "5px";
+          cell.style.paddingInline =
+            cells.length > 10 ? "max(1px, calc(var(--rp-pad-x) * .5))" : "max(2px, calc(var(--rp-pad-x) * .85))";
         });
       }
       el.append(b);
@@ -442,35 +639,50 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
   const showSrc = !hide.has("src");
   const showUrl = !hide.has("url");
   const title = ctx.L("جدول المقارنات والتسويات", "Comparables and adjustments");
+  const pctOn = (c: (typeof cols)[number]) => c.pct && !hide.has("k:*") && !hide.has(`k:${c.id}`);
+  /** نسبة التعديل في عمود مستقل: رأس مزدوج (العنوان فوق «القيمة» و«المعامل %»). */
+  const splitPct = o.pctPlacement === "column" && cols.some(pctOn);
 
   const head = () => {
-    const tr = h("tr");
+    const top = h("tr");
+    const sub = h("tr");
     const cg = h("colgroup");
-    const add = (label: string, width: number | null) => {
-      tr.append(h("th", null, label));
+    const add = (label: string, width: number | null, pctCol = false) => {
+      const th = h("th", null, label) as HTMLTableCellElement;
+      if (splitPct) {
+        if (pctCol) th.colSpan = 2;
+        else th.rowSpan = 2;
+      }
+      top.append(th);
       const col = h("col");
       if (width) col.style.width = `${width}px`;
       cg.append(col);
+      if (pctCol) {
+        sub.append(h("th", null, ctx.L("القيمة", "Value")), h("th", null, ctx.L("المعامل %", "Adj. %")));
+        const pc = h("col");
+        pc.style.width = "70px";
+        cg.append(pc);
+      }
     };
     add(H.n, 58);
     if (showDesc) add(H.desc, null);
     if (showPrice) add(H.price, 96);
     if (showBid) add(H.bid, 96);
-    cols.forEach((c) => add(c.label, null));
+    cols.forEach((c) => add(c.label, null, splitPct && pctOn(c)));
     if (showSum) add(H.sum, 84);
     if (showAfter) add(H.after, 108);
     if (showSrc) add(H.src, 92);
     if (showUrl) add(H.url, 150);
-    return { tr, cg };
+    return { rows: splitPct ? [top, sub] : [top], cg };
   };
+
+  const pctPill = (k: number | null) =>
+    h("span", k == null || k === 0 ? "k" : k > 0 ? "k pos" : "k neg", num(k == null ? "0%" : signedPct(k), "n"));
 
   const valueCell = (v: string, k: number | null, pct: boolean) => {
     // القيم القصيرة (موديل، سنة، حالة) لا تنكسر؛ الجدول يصغّر خطه إن لزم
     const td = h("td", null, h("span", v.length <= 14 ? "v nw" : "v", v || DASH));
-    if (pct) {
-      const cls = k == null || k === 0 ? "k" : k > 0 ? "k pos" : "k neg";
-      td.append(h("span", cls, num(k == null ? "0%" : signedPct(k), "n")));
-    }
+    if (pct) td.append(pctPill(k));
     return td;
   };
 
@@ -483,6 +695,7 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
     cols.forEach((c) => {
       const v = mk.subject[c.id] || DASH;
       tr.append(h("td", v.length <= 14 ? "nw" : null, v));
+      if (splitPct && pctOn(c)) tr.append(h("td", "kc", ""));
     });
     if (showSum) tr.append(h("td", null, DASH));
     if (showAfter) tr.append(h("td", null, DASH));
@@ -501,7 +714,8 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
     if (showBid) tr.append(h("td", r.basis === "bid" && showPrice ? "use" : null, num(money(r.bid))));
     cols.forEach((c) => {
       const f = r.f[c.id] ?? { v: "", k: null };
-      tr.append(valueCell(f.v, f.k, c.pct && !hide.has("k:*") && !hide.has(`k:${c.id}`)));
+      if (splitPct && pctOn(c)) tr.append(valueCell(f.v, null, false), h("td", "kc", pctPill(f.k)));
+      else tr.append(valueCell(f.v, f.k, pctOn(c)));
     });
     if (showSum) {
       const s = r.sum;
@@ -532,12 +746,12 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
   const build = (from: number, to: number, cont: boolean) => {
     const el = section(title, cont && o.mode === "perAsset" ? ctx.L("(تابع)", "(continued)") : null);
     const table = h("table", o.blackAdjustments ? "cmp mono-adjustments" : "cmp");
-    const { tr, cg } = head();
+    const { rows, cg } = head();
     const tbody = h("tbody");
     // يمكن إخفاء صف الأصل المرجعي مستقلًا عن صف تعريف الأصل أعلى الجدول.
     if (o.show.subjectRow) tbody.append(subjectRow());
     for (let i = from; i < to; i += 1) tbody.append(compRow(i));
-    table.append(cg, h("thead", null, tr), tbody);
+    table.append(cg, h("thead", null, ...rows), tbody);
     el.append(table);
     return el;
   };
@@ -593,7 +807,7 @@ function costBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
   const units = Math.max(1, Math.ceil(cells.length / perRow));
   const buildRange = (from: number, to: number, cont: boolean) => {
     const el = section(title, cont && o.mode === "perAsset" ? ctx.L("(تابع)", "(continued)") : null);
-    bands(cells.slice(from * perRow, to * perRow), perRow).forEach((b) => el.append(b));
+    bands(cells.slice(from * perRow, to * perRow), perRow, o.columnSizing !== "smart").forEach((b) => el.append(b));
     return el;
   };
   return { build: () => buildRange(0, units, false), units, buildRange };
@@ -665,22 +879,258 @@ export function createMeasureHost(): HTMLElement {
   return host;
 }
 
-function newPage(ctx: RenderContext, width: number, o: ReportImageOptions) {
+function newPage(ctx: RenderContext, width: number, options: ReportImageOptions) {
+  const o = sanitizeReportImageOptions(options);
   const page = h("div", "rp");
   page.setAttribute("dir", ctx.dir);
   page.style.width = `${width}px`;
-  page.style.setProperty("--rp-table-scale", String(Math.min(1.3, Math.max(0.7, o.tableScale / 100))));
-  page.style.setProperty("--rp-table-width", `${Math.min(100, Math.max(60, o.tableWidthPercent))}%`);
-  page.classList.add(o.columnSizing === "content" ? "columns-content" : "columns-balanced");
+  page.style.setProperty("--rp-table-scale", String(o.tableScale / 100));
+  page.style.setProperty("--rp-table-width", `${o.tableWidthPercent}%`);
+  page.style.setProperty("--rp-pad-y", `${o.cellPadY}px`);
+  page.style.setProperty("--rp-pad-x", `${o.cellPadX}px`);
+  page.style.setProperty("--rp-lh", String(o.lineHeight / 100));
+  page.style.setProperty("--rp-gap", `${o.sectionGap}px`);
+  page.style.setProperty("--rp-photo", String(o.photoScale / 100));
+  for (const [name, value] of Object.entries(headerColorVars(o.headerColor))) page.style.setProperty(name, value);
+  const pad = o.pagePadding;
+  page.style.padding = `${Math.round(pad * 0.875)}px ${pad}px ${Math.round(pad * 0.75)}px`;
+  page.classList.add(`columns-${o.columnSizing}`);
   page.classList.add(o.containCellValues ? "contain-values" : "free-values");
+  if (!o.zebra) page.classList.add("no-zebra");
   const style = document.createElement("style");
   style.textContent = sheetCss(ctx.fontFamily, ctx.dir);
   page.append(style);
   return page;
 }
 
+/* ───────── العرض الذكي للأعمدة ─────────
+ * يقيس كل حقل مرتين (سطر واحد، وأضيق عرض دون كسر الكلمة) ثم يوزّع عرض الجدول:
+ * الأرقام والقيم القصيرة لا تلتف أبدًا، والنصوص تلتف بين الكلمات فقط، والعناوين على سطرين كحد أقصى
+ * ما أمكن. إن لم يتسع الجدول يصغُر خطه تدريجيًا، ثم تُلفّ القيم النصية بين كلماتها، وأخيرًا تتسع الصورة.
+ */
+
+const FIT_NUMERIC = /^[\s\d.,%+\-−–—/:()×#٠-٩٫٬]*$/;
+/** قيمة نصية بهذا الطول أو أقصر تبقى على سطر واحد. */
+const FIT_SHORT = 16;
+const FIT_FONT_STRICT = 10;
+const FIT_FONT_FLOOR = 8.5;
+
+interface FitCell {
+  ci: HTMLElement;
+  col: number;
+  span: number;
+  head: boolean;
+  pad: number;
+  numeric: boolean;
+  short: boolean;
+  single: boolean;
+  media: boolean;
+  url: boolean;
+  maxC: number;
+  minC: number;
+}
+
+/** خريطة الحقول إلى الأعمدة (مع الدمج الأفقي والرأسي) ولفّ محتوى كل حقل لقياسه. */
+function fitCellsOf(table: HTMLTableElement): { cells: FitCell[]; ncols: number } | null {
+  const rows = Array.from(table.rows);
+  if (!rows.length || table.querySelector("td.empty")) return null;
+  const taken: Array<Set<number>> = rows.map(() => new Set());
+  const cells: FitCell[] = [];
+  let ncols = 0;
+  rows.forEach((row, r) => {
+    let c = 0;
+    for (const cell of Array.from(row.cells)) {
+      while (taken[r]!.has(c)) c += 1;
+      const span = Math.max(1, cell.colSpan);
+      for (let dr = 0; dr < Math.max(1, cell.rowSpan) && r + dr < rows.length; dr += 1)
+        for (let dc = 0; dc < span; dc += 1) taken[r + dr]!.add(c + dc);
+      let ci = cell.firstElementChild as HTMLElement | null;
+      if (!ci || !ci.classList.contains("ci") || cell.childNodes.length !== 1) {
+        ci = document.createElement("div");
+        ci.className = "ci";
+        ci.append(...Array.from(cell.childNodes));
+        cell.append(ci);
+      }
+      // القيمة نفسها دون شارة النسبة التي تظهر تحتها.
+      const text = (ci.querySelector(".v")?.textContent ?? ci.textContent ?? "").replace(/\s+/g, " ").trim();
+      cells.push({
+        ci,
+        col: c,
+        span,
+        head: cell.tagName === "TH",
+        pad: 0,
+        numeric: FIT_NUMERIC.test(text),
+        short: text.length <= FIT_SHORT,
+        single: !/\s/.test(text),
+        media: !!ci.querySelector("img"),
+        url: cell.classList.contains("u"),
+        maxC: 0,
+        minC: 0,
+      });
+      c += span;
+      ncols = Math.max(ncols, c);
+    }
+  });
+  return cells.length ? { cells, ncols } : null;
+}
+
+function measureFitCells(table: HTMLTableElement, cells: FitCell[], scale: number) {
+  table.style.setProperty("--rp-table-scale", String(scale));
+  table.classList.add("fit-measure");
+  for (const cell of cells) cell.maxC = cell.ci.getBoundingClientRect().width;
+  table.classList.add("fit-min");
+  for (const cell of cells) cell.minC = cell.ci.getBoundingClientRect().width;
+  table.classList.remove("fit-measure", "fit-min");
+}
+
+/** حدود كل عمود: أدنى عرض مقبول، العرض المفضّل، وعرض السطر الواحد. */
+function fitColumnBounds(cells: FitCell[], ncols: number, scale: number, relaxed: boolean) {
+  const min = new Array<number>(ncols).fill(0);
+  const pref = new Array<number>(ncols).fill(0);
+  const max = new Array<number>(ncols).fill(0);
+  const rigid = new Set<FitCell>();
+  const spanned: FitCell[] = [];
+  for (const cell of cells) {
+    const one = Math.ceil(cell.maxC + cell.pad + 1);
+    const wrap = Math.ceil(cell.minC + cell.pad + 1);
+    // كلمة/رمز واحد (موديل، رقم هيكل) لا يُكسر حتى عند الواصلة.
+    const keepLine = cell.media || (!cell.head && !cell.url && (cell.numeric || cell.single || (!relaxed && cell.short)));
+    if (keepLine) rigid.add(cell);
+    const lo = keepLine ? one : Math.min(one, cell.url ? Math.max(wrap, 80 * scale) : wrap);
+    // النصوص الطويلة: ثلاثة أسطر تقريبًا، والعناوين سطران، دون ضغطها إلى كلمة في كل سطر.
+    const want = keepLine ? one : Math.min(one, Math.max(lo, cell.head ? one / 2 : Math.max(one / 3, 120 * scale)));
+    if (cell.span > 1) {
+      spanned.push(cell);
+      continue;
+    }
+    min[cell.col] = Math.max(min[cell.col]!, lo);
+    pref[cell.col] = Math.max(pref[cell.col]!, want);
+    max[cell.col] = Math.max(max[cell.col]!, one);
+  }
+  for (const cell of spanned) {
+    const cols = Array.from({ length: cell.span }, (_, i) => cell.col + i).filter((i) => i < ncols);
+    const need = (arr: number[], value: number) => {
+      const have = cols.reduce((s, i) => s + arr[i]!, 0);
+      if (value > have) arr[cols[0]!] = arr[cols[0]!]! + (value - have);
+    };
+    const one = Math.ceil(cell.maxC + cell.pad + 1);
+    const wrap = Math.ceil(cell.minC + cell.pad + 1);
+    need(min, Math.min(one, wrap));
+    need(pref, Math.min(one, Math.max(wrap, one / 2)));
+    need(max, one);
+  }
+  for (let i = 0; i < ncols; i += 1) {
+    pref[i] = Math.max(pref[i]!, min[i]!);
+    max[i] = Math.max(max[i]!, pref[i]!);
+  }
+  return { min, pref, max, rigid, sumMin: min.reduce((s, v) => s + v, 0) };
+}
+
+/** يرفع الأعمدة نحو هدف ما ضمن المساحة المتاحة (بالتناسب مع ما ينقص كل عمود). */
+function growColumns(widths: number[], target: number[], avail: number) {
+  const room = avail - widths.reduce((s, v) => s + v, 0);
+  if (room <= 0) return;
+  const gaps = widths.map((w, i) => Math.max(0, target[i]! - w));
+  const need = gaps.reduce((s, v) => s + v, 0);
+  if (need <= 0) return;
+  const k = Math.min(1, room / need);
+  gaps.forEach((g, i) => (widths[i] = widths[i]! + g * k));
+}
+
+/** يضبط جدولًا واحدًا ويعيد مقدار ما يزيد عن المساحة المتاحة (0 إن اتسع). */
+function smartFitTable(table: HTMLTableElement, target: number, baseScale: number, allowWrapValues: boolean): number {
+  const prepared = fitCellsOf(table);
+  if (!prepared) return Math.max(0, table.offsetWidth - target);
+  const { cells, ncols } = prepared;
+  table.classList.remove("smart-fit", "fit-relaxed");
+  table.style.removeProperty("width");
+  table.style.removeProperty("table-layout");
+  for (const cell of cells) {
+    const td = cell.ci.parentElement!;
+    const cs = getComputedStyle(td);
+    cell.pad =
+      parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  }
+  const ts = getComputedStyle(table);
+  const avail = Math.floor(target - parseFloat(ts.borderLeftWidth) - parseFloat(ts.borderRightWidth));
+
+  let scale = baseScale;
+  let relaxed = false;
+  measureFitCells(table, cells, scale);
+  let bounds = fitColumnBounds(cells, ncols, scale, relaxed);
+  const shrinkTo = (floorFont: number) => {
+    const floor = Math.min(baseScale, floorFont / 14);
+    for (let step = 0; bounds.sumMin > avail && scale > floor + 1e-4 && step < 14; step += 1) {
+      // تقدير مباشر للخط المناسب ثم تصحيح بخطوات صغيرة.
+      const estimate = scale * (avail / bounds.sumMin) * 0.995;
+      scale = Math.max(floor, Math.min(scale - 0.01, Math.floor(estimate * 200) / 200));
+      measureFitCells(table, cells, scale);
+      bounds = fitColumnBounds(cells, ncols, scale, relaxed);
+    }
+  };
+  shrinkTo(FIT_FONT_STRICT);
+  if (bounds.sumMin > avail && allowWrapValues) {
+    relaxed = true;
+    bounds = fitColumnBounds(cells, ncols, scale, relaxed);
+    shrinkTo(FIT_FONT_FLOOR);
+  }
+
+  const widths = bounds.min.slice();
+  growColumns(widths, bounds.pref, avail);
+  growColumns(widths, bounds.max, avail);
+  const used = widths.reduce((s, v) => s + v, 0);
+  if (used < avail && used > 0) {
+    const k = avail / used;
+    for (let i = 0; i < ncols; i += 1) widths[i] = widths[i]! * k;
+  }
+  const px = widths.map((w) => Math.floor(w * 100) / 100);
+  const total = px.reduce((s, v) => s + v, 0);
+
+  let cg = Array.from(table.children).find((el) => el.tagName === "COLGROUP") as HTMLElement | undefined;
+  if (!cg) {
+    cg = document.createElement("colgroup");
+    table.prepend(cg);
+  }
+  while (cg.children.length > ncols) cg.lastElementChild!.remove();
+  while (cg.children.length < ncols) cg.append(document.createElement("col"));
+  Array.from(cg.children).forEach((col, i) => ((col as HTMLElement).style.width = `${px[i]}px`));
+
+  for (const cell of cells) cell.ci.classList.toggle("fit-nw", bounds.rigid.has(cell));
+  table.classList.add("smart-fit");
+  if (relaxed) table.classList.add("fit-relaxed");
+  table.style.tableLayout = "fixed";
+  table.style.width = `${Math.ceil(total + parseFloat(ts.borderLeftWidth) + parseFloat(ts.borderRightWidth))}px`;
+  table.style.setProperty("--rp-table-scale", String(scale));
+  table.dataset.font = String(Math.round(14 * scale * 100) / 100);
+  return Math.max(0, Math.ceil(total - avail));
+}
+
+function smartFitPage(page: HTMLElement) {
+  const tables = Array.from(page.querySelectorAll<HTMLTableElement>("table.cmp,table.all,table.band"));
+  if (!tables.length) return;
+  const pageScale = parseFloat(page.style.getPropertyValue("--rp-table-scale")) || 1;
+  const widthPct = (parseFloat(page.style.getPropertyValue("--rp-table-width")) || 100) / 100;
+  const allowWrapValues = page.classList.contains("contain-values");
+  const run = () =>
+    tables.reduce((extra, table) => {
+      const box = table.parentElement;
+      if (!box) return extra;
+      return Math.max(extra, smartFitTable(table, box.clientWidth * widthPct, pageScale, allowWrapValues));
+    }, 0);
+  const extra = run();
+  // ما زال أعرض بعد أصغر خط وأقصى التفاف: نوسّع الصورة بدل قص أي عمود، ثم نعيد التوزيع.
+  if (extra > 1) {
+    page.style.width = `${Math.ceil(page.offsetWidth + extra / widthPct + 4)}px`;
+    run();
+  }
+}
+
 /** يصغّر خط جدول المقارنات إن كان أعرض من الصفحة. */
 function fitTables(page: HTMLElement) {
+  if (page.classList.contains("columns-smart")) {
+    smartFitPage(page);
+    return;
+  }
   let extraWidth = 0;
   page.querySelectorAll<HTMLElement>("table.cmp,table.all").forEach((table) => {
     const box = table.parentElement;
@@ -725,10 +1175,26 @@ export function buildAggregateReportImages(
   // الصورة الأولى: صف واحد لكل أصل مع بياناته ورأي القيمة المعتمد.
   const assetPage = newPage(ctx, width, o);
   assetPage.classList.add("combined-summary");
-  const specDefs = assets
-    .flatMap((asset) => asset.spec)
-    .filter((col) => !o.hideSpec.includes(col.id))
-    .filter((col, index, all) => all.findIndex((item) => item.id === col.id) === index);
+  // كل عمود يظهر مرة واحدة: الكمية مع رأي القيمة، ونوع الأصل/المجلد/الفئة في أعمدتها الثابتة إن ظهرت.
+  const fixedLabels = [
+    o.show.assetName ? ctx.L("الأصل", "Asset") : "",
+    o.show.folder ? ctx.L("المجلد", "Folder") : "",
+    o.show.category ? ctx.L("الفئة", "Category") : "",
+    o.show.assetType ? ctx.L("نوع الأصل", "Asset type") : "",
+    o.show.approach ? ctx.L("الأسلوب", "Approach") : "",
+    o.show.opinion ? ctx.model.headers.opr : "",
+    o.show.opinion ? ctx.model.headers.tot : "",
+    o.show.notes ? ctx.L("الوصف والملاحظات", "Description and notes") : "",
+  ].filter(Boolean);
+  const qtyCol = assets.flatMap((asset) => asset.spec).find((col) => col.kind === "qty");
+  const showQty = o.show.opinion && !o.hideSpec.includes(qtyCol?.id ?? "qty");
+  const skip: SpecSkip = {
+    kinds: [...(o.show.opinion ? ["qty"] : []), ...(o.show.assetType ? ["atype"] : [])],
+    labels: [...fixedLabels, ...(showQty ? [qtyCol?.label ?? ctx.L("الكمية", "Quantity")] : [])],
+  };
+  const specDefs = groupColumnsByLabel(
+    assets.flatMap((asset) => specColumns(asset, o, skip).map((col) => ({ key: col.id, label: col.label }))),
+  );
   const table = h("table", "all");
   const head = h("tr", null, h("th", null, "#"));
   if (o.show.photo) head.append(h("th", null, ctx.L("الصورة", "Photo")));
@@ -739,7 +1205,7 @@ export function buildAggregateReportImages(
   if (o.show.spec) specDefs.forEach((col) => head.append(h("th", null, col.label)));
   if (o.show.approach) head.append(h("th", null, ctx.L("الأسلوب", "Approach")));
   if (o.show.opinion) {
-    head.append(h("th", null, ctx.L("الكمية", "Quantity")));
+    if (showQty) head.append(h("th", null, qtyCol?.label || ctx.L("الكمية", "Quantity")));
     head.append(h("th", null, ctx.model.headers.opr));
     head.append(h("th", null, ctx.model.headers.tot));
     if (o.show.words && ctx.words) head.append(h("th", null, ctx.L("القيمة كتابةً", "Value in words")));
@@ -764,13 +1230,15 @@ export function buildAggregateReportImages(
     if (o.show.category) row.append(h("td", "txt", asset.category || DASH));
     if (o.show.assetType) row.append(h("td", "txt", asset.atype || DASH));
     if (o.show.spec) {
-      const values = new Map(asset.spec.map((col) => [col.id, col.value]));
-      specDefs.forEach((col) => row.append(h("td", "txt", values.get(col.id) || DASH)));
+      specDefs.forEach((col) => {
+        const value = asset.spec.find((c) => col.keys.includes(c.id) && c.value)?.value;
+        row.append(h("td", "txt", value || DASH));
+      });
     }
     if (o.show.approach) row.append(h("td", null, methodLabel(ctx, asset.method)));
     if (o.show.opinion) {
       const opinion = asset.method === "market" ? asset.market.opinion : asset.cost.opinion;
-      row.append(h("td", "n", nfMax2.format(opinion.qty)));
+      if (showQty) row.append(h("td", "n", nfMax2.format(opinion.qty)));
       row.append(h("td", "n", opinionMoney(opinion.unit, asset.round)));
       row.append(h("td", "n total", opinionMoney(opinion.total, asset.round)));
       if (o.show.words && ctx.words) {
@@ -843,7 +1311,7 @@ function minTableFont(pages: ReportPage[]) {
   let min = 13;
   pages.forEach((p) =>
     p.el.querySelectorAll<HTMLElement>("table.cmp").forEach((t) => {
-      const f = parseFloat(t.style.fontSize);
+      const f = parseFloat(t.dataset.font ?? t.style.fontSize);
       if (Number.isFinite(f)) min = Math.min(min, f);
     }),
   );
@@ -866,7 +1334,17 @@ function buildSheetFor(
   if (o.show.opinion && o.mode === "perAsset") blocks.push(opinionBlock(ctx, asset, method, o));
   const showAssetData = o.show.spec && (o.mode === "perAsset" || method !== "market" || o.show.assetReference);
   if (showAssetData) {
-    const b = specBlock(ctx, asset, o, specSingleRow ? Number.MAX_SAFE_INTEGER : perRow, specSingleRow);
+    // لا يتكرر عمود في الصورة نفسها: الكمية تظهر في رأي القيمة، ونوع الأصل في الترويسة،
+    // والسنة والحالة وغيرهما في جدول التكلفة إن كان ظاهرًا.
+    const opinionShown = o.show.opinion && o.mode === "perAsset";
+    const costCols =
+      o.show.table && method === "cost" && asset.cost.has ? asset.cost.cols.filter((c) => !o.hideCost.includes(c.id)) : [];
+    const skip: SpecSkip = {
+      kinds: [...(opinionShown ? ["qty"] : []), ...(o.mode === "perAsset" && o.show.assetType ? ["atype"] : [])],
+      ids: costCols.map((c) => c.id),
+      labels: [...costCols.map((c) => c.label), ...(opinionShown ? [ctx.L("الكمية", "Quantity")] : [])],
+    };
+    const b = specBlock(ctx, asset, o, specSingleRow ? Number.MAX_SAFE_INTEGER : perRow, specSingleRow, skip);
     if (b) blocks.push(b);
   }
   if (o.show.table) blocks.push(method === "market" ? compBlock(ctx, asset, o) : costBlock(ctx, asset, o, perRow));

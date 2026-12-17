@@ -68,6 +68,7 @@ import {
   type PicAssetFolderEntry,
 } from "./mv-pic-asset-progressive-load";
 import { writePicAssetFoldersSessionCache } from "./mv-pic-asset-session-cache";
+import { ASSET_CONDITION_KEYS, assetConditionKey } from "./mv-asset-condition";
 import {
   MV_WORKFLOW_SESSION,
   readMvWorkflowSessionJson,
@@ -1282,34 +1283,10 @@ function AssetPathFilterSelect({
   );
 }
 
-const CONDITION_KEYS = [
-  "new",
-  "excellent",
-  "good",
-  "veryGood",
-  "acceptable",
-  "poor",
-  "scrape",
-] as const;
+const CONDITION_KEYS = ASSET_CONDITION_KEYS;
 
-type ConditionKey = (typeof CONDITION_KEYS)[number];
-
-function normalizeConditionKey(value: string): ConditionKey | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const compact = trimmed.replace(/[\s_-]+/g, "").toLowerCase();
-  const aliases: Record<string, ConditionKey> = {
-    new: "new",
-    excellent: "excellent",
-    good: "good",
-    verygood: "veryGood",
-    acceptable: "acceptable",
-    poor: "poor",
-    scrape: "scrape",
-    scrap: "scrape",
-  };
-  return aliases[compact] ?? null;
-}
+/** مفتاح الحالة لقيمة إنجليزية أو عربية (مثل ‎رديء‎ المحفوظة من «تقييم الأصول»). */
+const normalizeConditionKey = assetConditionKey;
 
 /** عرض حالة الأصل بالعربية/لغة الواجهة بدل مفتاح الإنجليزية المخزَّن. */
 function formatCondition(value: string | null | undefined, ctx: TableFormatContext): string {
@@ -2696,7 +2673,9 @@ export function MvAssetDataTableModal({
 
       if (field === "condition") {
         const raw = fieldRawValue(row, field);
-        const selected = normalizeConditionKey(raw) ?? "";
+        // حالة مخصّصة من قائمة «تقييم الأصول» (مثل ‎أخرى‎) تبقى ظاهرة كما هي بدل «غير متوفر»
+        const custom = raw && !normalizeConditionKey(raw) ? raw : "";
+        const selected = normalizeConditionKey(raw) ?? custom;
         return (
           <div className="relative mx-auto max-w-[180px]">
             <select
@@ -2710,6 +2689,7 @@ export function MvAssetDataTableModal({
               className="w-full rounded-md border border-transparent bg-white/80 px-2 py-1 text-[12px] text-slate-800 shadow-sm transition hover:border-slate-200 focus:border-sky-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-100 disabled:opacity-60"
             >
               <option value="">{tableCtx.notAvailable}</option>
+              {custom ? <option value={custom}>{custom}</option> : null}
               {CONDITION_KEYS.map((key) => (
                 <option key={key} value={key}>
                   {t(`projects.assetTable.condition.${key}`)}

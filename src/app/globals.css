@@ -1646,13 +1646,22 @@ body.vt-products-hub-active {
     );
 }
 
+/* Sticky-footer layout: body fills the screen, main grows, footer stays at the
+   bottom when content is short (zoomed out / tall viewports) and flows
+   naturally after content when it is long. */
 .vt-products-body {
   position: relative;
   z-index: 1;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
   padding-top: var(--vt-hub-nav-offset, 3.65rem);
 }
 
 .vt-products-main {
+  flex: 1 0 auto;
+  min-width: 0;
   overflow-x: hidden;
   padding-inline: 1.25rem;
   padding-block: 0.75rem;
@@ -2120,6 +2129,8 @@ body.vt-products-hub-active {
   position: relative;
   z-index: 1;
   flex-shrink: 0;
+  margin-top: auto;
+  width: 100%;
   border-top: 1px solid rgba(232, 184, 90, 0.22);
   background: linear-gradient(180deg, #0f2240 0%, #0a1628 100%);
 }

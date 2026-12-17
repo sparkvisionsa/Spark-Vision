@@ -11,17 +11,24 @@ function backendOriginForRewrite() {
 // Keep a running `next dev` server from sharing (and occasionally corrupting)
 // the local production build output. Vercel expects Next's conventional `.next`
 // directory while collecting deployment artifacts, so retain that default there.
+// `NEXT_DIST_DIR` lets a second local server (e.g. a bundler comparison run)
+// use its own output folder without touching the one in use.
 const nextDistDir =
-  process.env.VERCEL === "1"
+  process.env.NEXT_DIST_DIR?.trim() ||
+  (process.env.VERCEL === "1"
     ? ".next"
     : process.env.NODE_ENV === "production"
       ? ".next-production"
-      : ".next";
+      : ".next");
 
-// Only development needs the longer client chunk timeout. Keeping the custom
+// Set by `next dev --turbopack`. Turbopack ignores the `webpack` hook and warns
+// about it, so the hook is only registered for Webpack dev runs.
+const isTurbopack = Boolean(process.env.TURBOPACK);
+
+// Only Webpack development needs the longer client chunk timeout. Keeping the custom
 // Webpack hook out of production lets Next use its build worker there.
 const devWebpackConfig: Pick<NextConfig, "webpack"> =
-  process.env.NODE_ENV === "development"
+  process.env.NODE_ENV === "development" && !isTurbopack
     ? {
         webpack: (config, { isServer }) => {
           if (!isServer) {
@@ -54,8 +61,10 @@ const nextConfig: NextConfig = {
     pagesBufferLength: 8,
   },
   typescript: {
-    // Keep production builds blocked on type errors.
-    ignoreBuildErrors: false,
+    // Keep production builds blocked on type errors. Only `npm run local`
+    // (scripts/local-prod.mjs) skips the check to cut its local build time;
+    // `npm run typecheck` and the deployment build still run it.
+    ignoreBuildErrors: process.env.SV_BUILD_SKIP_TYPECHECK === "1",
   },
   eslint: {
     ignoreDuringBuilds: true,
