@@ -1,5 +1,6 @@
 "use client";
 
+import { formatFinalValueAmount } from "./mv-asset-final-value";
 import React, {
   Fragment,
   useEffect,
@@ -32,7 +33,7 @@ import type {
 import {
   buildAiReportFlowChildren,
   resolveAiVariable,
-  resolveReportModelText,
+  resolveReportModelTextWithGaps,
   type MvAiReportTopicKey,
   type MvAiVariableContext,
 } from "./mv-ai-report-sections";
@@ -89,6 +90,9 @@ import {
   type SummaryValueContext,
 } from "@/components/system-template-summary-table";
 import { MvReportTocPages } from "./mv-report-toc-pages";
+import { valueOpinionSentenceText } from "./mv-value-opinion-sentence";
+import { useMvI18n } from "./mv-i18n";
+import { useToast } from "@/hooks/use-toast";
 
 type ReportSignatureRow = {
   id: string;
@@ -271,7 +275,14 @@ export type ReportModelFlowSectionData = {
   anchor: string;
   sectionNumber?: string;
   title: string;
-  items: Array<{ id: string; anchor: string; title: string; body: string }>;
+  items: Array<{
+    id: string;
+    anchor: string;
+    title: string;
+    body: string;
+    /** متغيرات «{{…}}» بلا قيمة حُذفت من النص — تظهر في رسالة ما قبل التصدير. */
+    missing?: string[];
+  }>;
   /** Rendered right under the section heading (e.g. the template's summary table). */
   lead?: ReactNode;
 };
@@ -319,7 +330,11 @@ export function renderReportModelFlowSection(section: ReportModelFlowSectionData
           .map((paragraph) => paragraph.trim())
           .filter(Boolean);
         return (
-          <div key={item.id} id={item.anchor}>
+          <div
+            key={item.id}
+            id={item.anchor}
+            data-mv-template-missing={item.missing?.length ? item.missing.join("|") : undefined}
+          >
             {showItemTitles ? (
               <h3 className="mt-3 text-[13px] font-extrabold leading-6 text-slate-800">{item.title}</h3>
             ) : null}
@@ -828,15 +843,10 @@ function shortDateValue(value: string | null | undefined): string {
   return `${dd}/${mm}/${yyyy}م`;
 }
 
-const sarFormatter = new Intl.NumberFormat("ar-SA", {
-  style: "currency",
-  currency: "SAR",
-  maximumFractionDigits: 0,
-});
-
 function currencyValue(value: number | null | undefined) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "غير محدد";
-  return sarFormatter.format(value);
+  // نفس الرقم المخزّن والمرسل لـ«قيمة»: بلا كسور للريال الكامل، وهللتان إن وُجدت هللات
+  return formatFinalValueAmount(value, "ar-SA", { style: "currency", currency: "SAR" });
 }
 
 const INSERTED_IMAGE_TARGET_CHARS = 2_500_000;
@@ -1501,6 +1511,8 @@ export function MvValuationReportDocumentBody({
   onReportDataPatch,
   companyReportDefaults,
 }: MvValuationReportDocumentBodyProps) {
+  const { t: tMessages } = useMvI18n();
+  const { toast } = useToast();
   const isCompactDefaultModel = isCompactDefaultReportSectionModel(reportSectionModel);
   const isBuiltInDetailedModel = reportSectionModel?.id === MV_DEFAULT_REPORT_SECTION_MODEL_ID && !isCompactDefaultModel;
   const builtInModelSectionByAnchor = new Map(
@@ -1644,7 +1656,7 @@ export function MvValuationReportDocumentBody({
   const effectiveCurrencyLabel = editableText("currencyLabel", textValue(reportData.currencyLabel, "الريال السعودي (ر.س)"));
   const finalValueDisplay = editableText("finalValueDisplay", currencyValue(reportData.finalValue));
   const finalValueWords = editableText("finalValueWords", textValue(reportData.finalValueWords, ""));
-  const valueOpinionSentence = `بعد الأخذ في الاعتبار جميع البيانات ذات الصلة والمبادئ المنصوص عليها، فإننا نرى أن رأي قيمة التصفية (${finalValueDisplay}) ${finalValueWords ? `${finalValueWords} لا غير` : ""}`.trim();
+  const valueOpinionSentence = valueOpinionSentenceText(reportData.valuationBasis, finalValueDisplay, finalValueWords);
 
   /**
    * عنوان قسم 25.0 «تطبيق أسلوب التقييم» ديناميكي حسب «أسلوب التقييم» المختار
@@ -2302,8 +2314,14 @@ export function MvValuationReportDocumentBody({
     file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file.name);
 
   const addReportImageFile = async (anchorId: string, file: File) => {
-    const dataUrl = await readInsertedReportImageDataUrl(file);
-    if (dataUrl) addInsertedImageBlock(anchorId, dataUrl, "after", 96);
+    try {
+      const dataUrl = await readInsertedReportImageDataUrl(file);
+      if (dataUrl) addInsertedImageBlock(anchorId, dataUrl, "after", 96);
+    } catch (error) {
+      // «Unable to decode image» وأمثالها: في السجل فقط، وللمستخدم رسالة مفهومة
+      console.error("report image read failed", error);
+      toast({ variant: "destructive", description: tMessages("report.export.imageReadFailed") });
+    }
   };
 
   const addReportPdfFile = async (anchorId: string, file: File, setBusy: (busy: boolean) => void) => {
@@ -2533,7 +2551,7 @@ export function MvValuationReportDocumentBody({
             <EditableBlock
               value={editableText(
                 "paragraph.intro",
-                `تم التقييم وإصدار هذا التقرير وفقاً لاتفاقية تنفيذ أعمال التقييم بين شركة ${textValue(companyName, "الجهة المُقيِّمة")} للعميل ${clientName} حسب نطاق العمل المتفق عليه والموضح في «نطاق التقييم»، وذلك بغرض ${textValue(reportData.valuationPurpose, "التقييم")} على أساس ${textValue(reportData.valuationBasis, "القيمة السوقية")} في تاريخ التقييم ${dateValue(reportData.valuationDate)} م.`,
+                `تم التقييم وإصدار هذا التقرير وفقاً لاتفاقية تنفيذ أعمال التقييم بين شركة ${textValue(companyName, "الجهة المُقيِّمة")} للعميل ${clientName} حسب نطاق العمل المتفق عليه والموضح في «نطاق التقييم»، وذلك بغرض ${textValue(reportData.valuationPurpose, "التقييم")} على أساس ${textValue(reportData.valuationBasis, "القيمة السوقية")} في تاريخ التقييم ${dateValue(reportData.valuationDate)}${reportData.valuationDate ? " م" : ""}.`,
               )}
               onChange={(value) => setTextOverride("paragraph.intro", value)}
               className="leading-7"
@@ -2853,7 +2871,7 @@ export function MvValuationReportDocumentBody({
           {editableHeading("mv-toc-20", mvReportTocHeading("mv-toc-20"))}
           {narrativeBlock(
             "section.inspectionLine",
-            `تمت المعاينة في ${effectiveInspectionLocation} بتاريخ ${dateValue(reportData.inspectionDate)} م.${
+            `تمت المعاينة في ${effectiveInspectionLocation} بتاريخ ${dateValue(reportData.inspectionDate)}${reportData.inspectionDate ? " م" : ""}.${
               effectiveInspectionMapUrl ? `\nالموقع: ${effectiveInspectionMapUrl}` : ""
             }`,
             "break-words",
@@ -3246,12 +3264,18 @@ export function MvValuationReportDocumentBody({
     : undefined;
   const compactCoverTitle = compactCoverSection?.items.find((item) => item.id === "system:report-title");
   const compactCoverClient = compactCoverSection?.items.find((item) => item.id === "system:client-name");
-  const coverTitleValue = compactCoverTitle?.body
-    ? resolveReportModelText(compactCoverTitle.body, aiVariableContext) || reportTitle
-    : reportTitle;
-  const coverClientValue = compactCoverClient?.body
-    ? resolveReportModelText(compactCoverClient.body, aiVariableContext) || clientName
-    : clientName;
+  const coverTitleResolved = compactCoverTitle?.body
+    ? resolveReportModelTextWithGaps(compactCoverTitle.body, aiVariableContext)
+    : null;
+  const coverClientResolved = compactCoverClient?.body
+    ? resolveReportModelTextWithGaps(compactCoverClient.body, aiVariableContext)
+    : null;
+  const coverTitleValue = coverTitleResolved?.text || reportTitle;
+  const coverClientValue = coverClientResolved?.text || clientName;
+  // متغيرات حُذفت من نص ظاهر في الغلاف (إن فرغ النص كله يُعرض البديل فلا نقص ظاهر)
+  const coverMissing = [coverTitleResolved, coverClientResolved]
+    .flatMap((resolved) => (resolved?.text ? resolved.missing : []))
+    .join("|");
   const modelFlowSections: ReportModelFlowSectionData[] = usesIndependentReportSectionModel
     ? (reportSectionModel?.sections ?? [])
         .filter(
@@ -3271,7 +3295,10 @@ export function MvValuationReportDocumentBody({
               id: item.id,
               anchor: reportSectionModelItemAnchor(reportSectionModel!.id, section, item.id),
               title: item.title,
-              body: resolveReportModelText(item.body, aiVariableContext),
+              ...(() => {
+                const resolved = resolveReportModelTextWithGaps(item.body, aiVariableContext);
+                return { body: resolved.text, missing: resolved.missing };
+              })(),
             })),
           lead: section.systemAnchor === SUMMARY_TABLE_ANCHOR ? summaryTableNode : undefined,
         }))
@@ -3495,6 +3522,7 @@ export function MvValuationReportDocumentBody({
         <div
           id="report-cover"
           data-mv-report-insert-anchor="report-cover"
+          data-mv-template-missing={coverMissing || undefined}
           className="w-full max-w-3xl space-y-5 text-center"
         >
           <EditableBlock

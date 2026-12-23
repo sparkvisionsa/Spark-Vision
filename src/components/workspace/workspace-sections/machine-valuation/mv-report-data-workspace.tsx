@@ -62,6 +62,11 @@ import { useMvInPageNavigation } from "./mv-inpage-navigation";
 import { MvWorkflowPageFrame, MvWorkflowPageScrollBody } from "./mv-workflow-page-frame";
 import { invalidateMvApiCache, isMvAbortError, mvErrorMessage, mvFetchJson, peekMvApiCache } from "./mv-api-client";
 import {
+  loadMvCompanyReportDefaults,
+  MV_REPORT_DATA_MODELS_CACHE_KEY,
+  MV_REPORT_DEFAULTS_CACHE_KEY,
+} from "./mv-company-report-defaults";
+import {
   loadProjectSummarySafe,
   readProjectSummaryCache,
   writeProjectSummaryCache,
@@ -175,9 +180,13 @@ const EMPTY_REPORT_DATA: MvProjectReportData = {
   customSections: [],
 };
 
-/** «/api/company/report-defaults» من التخزين المؤقت المشترك (نفس مفتاح صفحة المشاريع) إن كان حديثًا. */
+/**
+ * «/api/company/report-defaults» من التخزين المؤقت المشترك إن كان حديثًا: الكامل، أو نماذج بيانات التقرير
+ * التي جلبتها لوحة المشاريع (يكفي للنماذج).
+ */
 function cachedReportDefaults() {
-  return peekMvApiCache<{ reportDefaults?: { reportDataModels?: unknown } }>("machine-valuation:report-preparers");
+  type Cached = { reportDefaults?: { reportDataModels?: unknown } };
+  return peekMvApiCache<Cached>(MV_REPORT_DEFAULTS_CACHE_KEY) ?? peekMvApiCache<Cached>(MV_REPORT_DATA_MODELS_CACHE_KEY);
 }
 
 function normalizeReportData(
@@ -538,20 +547,10 @@ export default function MvReportDataWorkspace({ projectId }: MvReportDataWorkspa
     setPendingModelId("");
     setPreparersLoading(true);
     setPreparersLoaded(false);
-    void mvFetchJson<{
+    void loadMvCompanyReportDefaults<{
       reportSignatoryRows?: unknown[];
       reportDefaults?: { reportDataModels?: unknown };
-    }>(
-      "/api/company/report-defaults",
-      {},
-      {
-        cacheKey: "machine-valuation:report-preparers",
-        cacheTtlMs: 30_000,
-        retries: 1,
-        timeoutMs: 12_000,
-        trackLoading: false,
-      },
-    )
+    }>()
       .then((data) => {
         if (cancelled) return;
         setPreparerOptions(normalizeReportPreparerOptions(data.reportSignatoryRows));

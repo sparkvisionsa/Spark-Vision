@@ -16,6 +16,7 @@ import { useProductPermissions } from "@/hooks/use-product-permissions";
 import { MvProjectReportHeader } from "./mv-simple-report-navigation";
 import { MvWorkflowPageFrame, MvWorkflowPageScrollBody } from "./mv-workflow-page-frame";
 import { useMvI18n } from "./mv-i18n";
+import { useMvInPageNavigation } from "./mv-inpage-navigation";
 
 interface MvAssetImagesLocalWorkspaceProps {
   projectId: string;
@@ -140,6 +141,28 @@ export default function MvAssetImagesLocalWorkspace({ projectId, projectName }: 
     };
   }, [objectUrls]);
 
+  // الصور هنا في المتصفح فقط: مغادرة الصفحة تفقدها، فيُسأل المستخدم أولًا (إغلاق/تحديث، والتنقل داخل النظام).
+  const hasImages = groups.some((g) => g.files.length > 0);
+  useEffect(() => {
+    if (!hasImages) return;
+    const guard = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [hasImages]);
+  const { registerNavigationBlocker } = useMvInPageNavigation();
+  const leaveGuardRef = useRef({ blocked: false, message: "" });
+  leaveGuardRef.current = { blocked: hasImages, message: t("assetImages.local.leaveConfirm") };
+  useEffect(
+    () =>
+      registerNavigationBlocker(() =>
+        leaveGuardRef.current.blocked ? window.confirm(leaveGuardRef.current.message) : true,
+      ),
+    [registerNavigationBlocker],
+  );
+
   const imageCountLabel = (count: number) =>
     `${count} ${count === 1 ? t("assetImages.local.imageSingular") : t("assetImages.local.imagePlural")}`;
 
@@ -161,6 +184,7 @@ export default function MvAssetImagesLocalWorkspace({ projectId, projectName }: 
         onDrop={onDrop}
       >
       <div className="mx-auto min-h-full max-w-6xl space-y-4 px-4 py-4 pb-8">
+        <p className="text-[11.5px] font-semibold text-amber-700">{t("assetImages.local.notUploaded")}</p>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
             {canUpload ? <Button

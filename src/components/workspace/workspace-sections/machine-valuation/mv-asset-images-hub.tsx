@@ -83,8 +83,8 @@ import {
   normalizeImportResult,
 } from "./asset-import-panel";
 import {
-  mvPicAssetImagesToPatchPayload,
-  mvPicAssetImagesToReportSelectionPayload,
+  mvPicAssetImagesRemovalPatch,
+  mvPicAssetChangedReportSelectionPayload,
   patchMvSubprojectPicAsset,
 } from "./mv-pic-asset-panel";
 import { MvAssetImageFoldersModal } from "./mv-asset-image-folders-modal";
@@ -102,6 +102,7 @@ import {
   readMvWorkflowSessionJson,
   writeMvWorkflowSessionJson,
   clearMvWorkflowSessionKey,
+  writeStorageOrForget,
 } from "./mv-workflow-session-cache";
 import {
   buildPhotosRootAssetEntries,
@@ -874,6 +875,16 @@ function picAssetImageStoredFileId(image: PicAssetImage): string {
   if (image && typeof image === "object" && "fileId" in image && typeof image.fileId === "string") {
     return image.fileId.trim();
   }
+  return "";
+}
+
+/** مفتاح صورة الأصل لتحديد التقرير: معرّف الملف، أو رابطها الخارجي — لا ترتيبها في القائمة. */
+function picAssetImageSelectionKey(image: PicAssetImage): string {
+  const raw = image as unknown;
+  if (typeof raw === "string") return raw.trim();
+  const fileId = picAssetImageStoredFileId(image);
+  if (fileId) return fileId;
+  if (isExternalPicAssetImage(image) && image.url.trim()) return `url:${image.url.trim()}`;
   return "";
 }
 
@@ -1811,7 +1822,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       applyAssetImportResult(next);
       if (typeof window !== "undefined") {
         if (next) {
-          window.sessionStorage.setItem(assetImportSessionStorageKey(projectId), JSON.stringify(next));
+          writeStorageOrForget(window.sessionStorage, assetImportSessionStorageKey(projectId), () => JSON.stringify(next));
         } else {
           window.sessionStorage.removeItem(assetImportSessionStorageKey(projectId));
         }
@@ -3403,9 +3414,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
             const remaining = without(current, subProjectId);
             const updated = remaining.length === current.length
               ? row.picAsset
-              : await patchMvSubprojectPicAsset(projectId, subProjectId, {
-                  images: mvPicAssetImagesToPatchPayload(remaining),
-                });
+              : await patchMvSubprojectPicAsset(projectId, subProjectId, mvPicAssetImagesRemovalPatch(current, remaining));
             setPreviewPhotoFoldersFast((prev) =>
               prev.map((entry) => (entry.sub._id === subProjectId ? { ...entry, picAsset: updated } : entry)),
             );
@@ -3499,6 +3508,12 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       const nextImages = previousImages.map((image) =>
         !isExternalPicAssetVideo(image) ? { ...(image as object), includeInReport } : image,
       );
+      // الصور التي تغيّرت حالتها فقط: لا يُمسح اختيار عُمل في اللحظة نفسها من مكان آخر
+      const changedSelections = mvPicAssetChangedReportSelectionPayload(
+        previousImages,
+        nextImages as PicAssetImage[],
+      );
+      if (changedSelections.length === 0) return;
       setPreviewPhotoFoldersFast((prev) =>
         prev.map((row) =>
           row.sub._id === subProjectId && row.picAsset
@@ -3508,9 +3523,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       );
       try {
         const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
-          imageReportSelections: mvPicAssetImagesToReportSelectionPayload(
-            nextImages as PicAssetImage[],
-          ),
+          imageReportSelections: changedSelections,
         });
         setPreviewPhotoFoldersFast((prev) =>
           prev.map((row) => (row.sub._id === subProjectId ? { ...row, picAsset: updated } : row)),
@@ -3535,15 +3548,16 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
   );
 
   const applyPicAssetReportSelectionBatch = useCallback(
-    async (subProjectId: string, indexSelection: Map<number, boolean>) => {
-      if (indexSelection.size === 0) return true;
+    async (subProjectId: string, keySelection: Map<string, boolean>) => {
+      if (keySelection.size === 0) return true;
       const entry = previewPhotoFolders.find((row) => row.sub._id === subProjectId);
       const asset = entry?.picAsset;
       if (!asset) return false;
       const previousImages = (asset.images ?? []).slice();
-      const nextImages = previousImages.map((image, i) => {
-        if (!indexSelection.has(i)) return image;
-        const includeInReport = indexSelection.get(i) === true;
+      const nextImages = previousImages.map((image) => {
+        const key = picAssetImageSelectionKey(image);
+        if (!key || !keySelection.has(key)) return image;
+        const includeInReport = keySelection.get(key) === true;
         const raw = image as unknown;
         if (typeof raw === "string" && raw.trim()) {
           return { fileId: raw.trim(), includeInReport } as PicAssetImage;
@@ -3559,6 +3573,12 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
         }
         return image;
       });
+      // الصور التي تغيّرت حالتها فقط: لا يُمسح اختيار عُمل في اللحظة نفسها من مكان آخر
+      const changedSelections = mvPicAssetChangedReportSelectionPayload(
+        previousImages,
+        nextImages as PicAssetImage[],
+      );
+      if (changedSelections.length === 0) return true;
       setPreviewPhotoFoldersFast((prev) =>
         prev.map((row) =>
           row.sub._id === subProjectId && row.picAsset
@@ -3568,9 +3588,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       );
       try {
         const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
-          imageReportSelections: mvPicAssetImagesToReportSelectionPayload(
-            nextImages as PicAssetImage[],
-          ),
+          imageReportSelections: changedSelections,
         });
         setPreviewPhotoFoldersFast((prev) =>
           prev.map((row) => (row.sub._id === subProjectId ? { ...row, picAsset: updated } : row)),
@@ -3602,7 +3620,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
 
       const includeIds: string[] = [];
       const excludeIds: string[] = [];
-      const picBatches = new Map<string, Map<number, boolean>>();
+      const picBatches = new Map<string, Map<string, boolean>>();
       let selectedAfter = 0;
 
       const pushDriveId = (id: string, selected: boolean) => {
@@ -3656,10 +3674,14 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
           }
 
           const subProjectId = file.picAssetSubProjectId?.trim() || "";
-          const idx = typeof file.picAssetImageIndex === "number" ? file.picAssetImageIndex : -1;
-          if (subProjectId && idx >= 0) {
-            const batch = picBatches.get(subProjectId) ?? new Map<number, boolean>();
-            batch.set(idx, update.selected);
+          const imageKey = file.downloadFileId?.trim()
+            ? file.downloadFileId.trim()
+            : sourceUrl
+              ? `url:${sourceUrl}`
+              : "";
+          if (subProjectId && imageKey) {
+            const batch = picBatches.get(subProjectId) ?? new Map<string, boolean>();
+            batch.set(imageKey, update.selected);
             picBatches.set(subProjectId, batch);
           }
           continue;
@@ -3670,16 +3692,19 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       reportSelectionBatchSavingRef.current = true;
       setReportSelectionSaving(true);
       try {
-        const saves: Promise<boolean>[] = [];
+        const saves: Array<() => Promise<boolean>> = [];
         for (const [subProjectId, batch] of picBatches) {
-          saves.push(applyPicAssetReportSelectionBatch(subProjectId, batch));
+          saves.push(() => applyPicAssetReportSelectionBatch(subProjectId, batch));
         }
-        if (includeIds.length > 0) saves.push(updateReportSelection(includeIds, true));
-        if (excludeIds.length > 0) saves.push(updateReportSelection(excludeIds, false));
-        saves.push(syncIncludeAssetImagesFlag(selectedAfter > 0));
+        if (includeIds.length > 0) saves.push(() => updateReportSelection(includeIds, true));
+        if (excludeIds.length > 0) saves.push(() => updateReportSelection(excludeIds, false));
+        saves.push(() => syncIncludeAssetImagesFlag(selectedAfter > 0));
 
-        const results = await Promise.all(saves);
+        // ‎4‎ طلبات بحد أقصى في نفس الوقت
+        const results = await mapPool(saves, 4, (save) => save());
         if (results.some((saved) => !saved)) {
+          // فشل جزئي: ما على الشاشة قد لا يطابق الخادم — أعد التحميل منه
+          void refreshAssetImageSources();
           throw new Error("report_selection_save_failed");
         }
 
@@ -3695,6 +3720,7 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
       applyPicAssetReportSelectionBatch,
       previewFoldersById,
       projectId,
+      refreshAssetImageSources,
       syncIncludeAssetImagesFlag,
       updateReportSelection,
     ],
@@ -3774,18 +3800,24 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
           .map((folder) => {
             const images = folder.picAsset?.images ?? [];
             if (images.length === 0) return null;
-            const batch = new Map<number, boolean>();
-            images.forEach((image, index) => {
+            const batch = new Map<string, boolean>();
+            images.forEach((image) => {
               if (isExternalPicAssetVideo(image)) return;
-              batch.set(index, checked);
+              const key = picAssetImageSelectionKey(image);
+              if (key) batch.set(key, checked);
             });
             if (batch.size === 0) return null;
-            return applyPicAssetReportSelectionBatch(folder.sub._id, batch);
+            return { subProjectId: folder.sub._id, batch };
           })
-          .filter((job): job is Promise<boolean> => job != null);
+          .filter((job): job is { subProjectId: string; batch: Map<string, boolean> } => job != null);
         if (picSyncJobs.length > 0) {
-          const picSyncResults = await Promise.all(picSyncJobs);
+          // ‎4‎ طلبات بحد أقصى في نفس الوقت
+          const picSyncResults = await mapPool(picSyncJobs, 4, (job) =>
+            applyPicAssetReportSelectionBatch(job.subProjectId, job.batch),
+          );
           if (picSyncResults.some((saved) => !saved)) {
+            // فشل جزئي: أعد تحميل الصور من الخادم
+            void refreshAssetImageSources();
             throw new Error(t("assetImages.toast.bulkReportToggleFailed"));
           }
         }
@@ -3818,7 +3850,16 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
         setReportSelectionSaving(false);
       }
     },
-    [applyPicAssetReportSelectionBatch, files, previewPhotoFolders, projectId, reportData, t, toast],
+    [
+      applyPicAssetReportSelectionBatch,
+      files,
+      previewPhotoFolders,
+      projectId,
+      refreshAssetImageSources,
+      reportData,
+      t,
+      toast,
+    ],
   );
 
   const deleteFileIds = useCallback(
@@ -4202,9 +4243,11 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
             sourceUrl: isExternalPicAssetImage(image) ? image.url : undefined,
           })));
           if (remaining.length !== current.length) {
-            const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
-              images: mvPicAssetImagesToPatchPayload(remaining),
-            });
+            const updated = await patchMvSubprojectPicAsset(
+              projectId,
+              subProjectId,
+              mvPicAssetImagesRemovalPatch(current, remaining),
+            );
             setPreviewPhotoFoldersFast((rows) => rows.map((entry) =>
               entry.sub._id === subProjectId ? { ...entry, picAsset: updated } : entry,
             ));
@@ -6124,7 +6167,15 @@ export default function MvAssetImagesHub({ projectId, projectName }: MvAssetImag
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               </div>
-                              <button type="button" onClick={() => openPreviewImage(file)} className="block w-full">
+                              <button
+                                type="button"
+                                onClick={() => openPreviewImage(file)}
+                                className="block w-full"
+                                aria-label={t(isVideoCell ? "assetImages.actions.openVideoOf" : "assetImages.actions.openImageOf", {
+                                  index: numberFormatter.format(imageIdx + 1),
+                                  total: numberFormatter.format(activeContentFiles.length),
+                                })}
+                              >
                                 {isVideoCell ? (
                                   <video
                                     src={resolveThumbSrc(file) || undefined}

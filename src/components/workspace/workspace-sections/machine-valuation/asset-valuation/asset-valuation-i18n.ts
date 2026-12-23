@@ -24,12 +24,17 @@ const PHRASE_RE = new RegExp(
   "g",
 );
 const PHRASES = new Map(AV_EN_PHRASES);
-const identity: AvTranslate = (text) => text;
+/**
+ * صياغة عربية معتمدة لبعض نصوص المصدر في الواجهة العربية (المحرّك مولَّد ولا يُعدَّل يدويًا):
+ * تُستبدل الكلمة كاملة فقط، فلا تتأثر القيم المحفوظة ولا الإنجليزية.
+ */
+const AR_WORDING = new Map<string, string>([["ناقص", "غير مكتمل"]]);
+const arabicWording: AvTranslate = (text) => (typeof text === "string" ? AR_WORDING.get(text) ?? text : text);
 const warned = new Set<string>();
 
-/** Arabic → English for the page's own text (identity in the Arabic interface). */
+/** Arabic → English for the page's own text (in the Arabic interface: the approved wording only). */
 export function createAvTranslator(lang: AvLang): AvTranslate {
-  if (lang !== "en") return identity;
+  if (lang !== "en") return arabicWording;
   const cache = new Map<string, string>();
   return (text) => {
     if (typeof text !== "string" || !text) return text;
@@ -56,7 +61,9 @@ export function createAvTranslator(lang: AvLang): AvTranslate {
 
 /** The page markup in the interface language (the source page is `.app[dir=rtl]`). */
 export function avMarkup(markup: string, lang: AvLang, tr: AvTranslate): string {
-  if (lang !== "en") return markup;
+  if (lang !== "en") {
+    return markup.replace('data-f="todo" aria-pressed="false">ناقص<', 'data-f="todo" aria-pressed="false">غير مكتمل<');
+  }
   return tr(markup.replace('<div class="app" dir="rtl">', '<div class="app" dir="ltr">'));
 }
 

@@ -1,3 +1,4 @@
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
 export type MvClientDocumentFileKind = "pdf" | "image";
 
 export interface MvClientDocumentSource {
@@ -194,18 +195,10 @@ export function writeClientDocumentsStore(projectId: string, store: MvClientDocu
     updatedAt: new Date().toISOString(),
   });
   const raw = JSON.stringify(next);
-  try {
-    window.localStorage.setItem(clientDocumentsStorageKey(projectId), raw);
-    window.sessionStorage.setItem(clientDocumentsStorageKey(projectId), raw);
-    return true;
-  } catch {
-    try {
-      window.sessionStorage.setItem(clientDocumentsStorageKey(projectId), raw);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  // كتابة فاشلة تحذف النسخة القديمة بنفس المفتاح: لا نعتمد على نسخة قديمة بعدها
+  const persisted = writeStorageOrForget(window.localStorage, clientDocumentsStorageKey(projectId), raw);
+  const session = writeStorageOrForget(window.sessionStorage, clientDocumentsStorageKey(projectId), raw);
+  return persisted || session;
 }
 
 export function createClientDocumentId(prefix: string) {

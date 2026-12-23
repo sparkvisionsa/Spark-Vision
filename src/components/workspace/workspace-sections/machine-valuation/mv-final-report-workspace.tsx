@@ -1,5 +1,6 @@
 "use client";
 
+import { formatFinalValueAmount } from "./mv-asset-final-value";
 import { watchAttachmentSnapshot, attachmentImageCount, type AttachmentSnapshot } from "@/lib/mv-attachment-sync";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -63,6 +64,7 @@ import {
   writeProjectSummaryCache,
 } from "./mv-project-summary-loader";
 import { mvErrorMessage } from "./mv-api-client";
+import { loadMvCompanyReportDefaults } from "./mv-company-report-defaults";
 import { useMvI18n } from "./mv-i18n";
 import { MvErrorState, MvPageLoading } from "./mv-ui";
 import {
@@ -79,6 +81,8 @@ import {
   readFinalReportPreviewCacheAsync,
   writeFinalReportPreviewCache,
 } from "./mv-final-report-preview-cache";
+import { MvTaqeemApprovePdfButton, type MvExportedReportPdf } from "./mv-taqeem-approve-pdf-button";
+import { useAuthTracking } from "@/components/auth-tracking-provider";
 
 function MvSystemReportLoading() {
   const { t } = useMvI18n();
@@ -95,6 +99,10 @@ function MvSystemReportLoading() {
     </div>
   );
 }
+
+/** اسم ملف PDF من اسم المشروع. */
+const reportPdfFileName = (projectName: string) =>
+  `${(projectName || "report").replace(/[\\/:*?"<>|]+/g, "-").trim() || "report"}.pdf`;
 
 const MvSystemReportWorkspace = dynamic(() => import("./mv-valuation-report-workspace"), {
   ssr: false,
@@ -115,6 +123,8 @@ type PreviewState = {
   url: string;
   /** Images and attachments it was built from. */
   mediaStamp?: string;
+  /** الملف نفسه لزر «اعتماد كنسخة قيمة». */
+  pdf?: MvExportedReportPdf;
 };
 
 type ReportFormat = "word" | "pptx";
@@ -237,6 +247,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   const { navigate } = useMvInPageNavigation();
   const { toast } = useToast();
   const { can } = useProductPermissions("machine-valuation");
+  const previewUserId = useAuthTracking().user?.id ?? null;
   const canEditReports = can("reports.edit");
   const canGenerateReports = can("reports.generate");
   const canDownloadReports = can("reports.download");
@@ -255,6 +266,8 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   const [wordTemplates, setWordTemplates] = useState<CompanyDocumentTemplateOption[]>([]);
   const [pptxTemplates, setPptxTemplates] = useState<CompanyDocumentTemplateOption[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(true);
+  const [templatesFailed, setTemplatesFailed] = useState(false);
+  const [templatesReload, setTemplatesReload] = useState(0);
   const [selectedWordTemplateId, setSelectedWordTemplateId] = useState("");
   const [selectedPptxTemplateId, setSelectedPptxTemplateId] = useState("");
   const [activeTab, setActiveTab] = useState<FinalReportTab>("word");
@@ -417,11 +430,15 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   }, [load]);
 
   /**
-   * Keeps the summary counts live while the page stays open (an image deleted or
-   * deselected elsewhere, or the tab coming back into view). Only the counts are
-   * replaced, so a template choice being saved here is never overwritten.
+   * Keeps the page live while it stays open (an image deleted or deselected elsewhere,
+   * a colleague editing the report data or final value, or the tab coming back into view).
+   * While a file is being built, a template choice is being saved or the layout dialog is
+   * open, only the counts are replaced; the rest of the project follows once that is over.
    */
   const countsRefreshRef = useRef({ running: false, queued: false });
+  const liveHoldRef = useRef(false);
+  const liveMissedRef = useRef(false);
+  liveHoldRef.current = busy !== null || layoutSettingsFormat !== null;
   const refreshSummaryCounts = useCallback(async (): Promise<void> => {
     const state = countsRefreshRef.current;
     if (state.running) {
@@ -445,6 +462,14 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         confirmMvMediaCounts(projectId, version);
         setCountsConfirmed(!mvMediaCountsOutdated(projectId));
       }
+      if (!liveHoldRef.current) {
+        liveMissedRef.current = false;
+        setProject((current) =>
+          current && current._id === fresh._id ? mergeProjectSummaryCounts(current, fresh) : current,
+        );
+        return;
+      }
+      liveMissedRef.current = true;
       setProject((current) =>
         current && current._id === fresh._id
           ? {
@@ -468,6 +493,10 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   }, [projectId]);
   useResourceRefresh("mv", () => void refreshSummaryCounts(), projectId);
   useResourceRefresh("assets", () => void refreshSummaryCounts(), projectId);
+  const liveHeld = busy !== null || layoutSettingsFormat !== null;
+  useEffect(() => {
+    if (!liveHeld && liveMissedRef.current) void refreshSummaryCounts();
+  }, [liveHeld, refreshSummaryCounts]);
   // Changes sent by this tab (a deletion still running when this page opened) refresh the
   // counts the moment they finish, whether or not the live link is up.
   useEffect(() => {
@@ -531,22 +560,21 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   useEffect(() => {
     let cancelled = false;
     setTemplatesLoading(true);
+    setTemplatesFailed(false);
     setSelectedWordTemplateId("");
     setSelectedPptxTemplateId("");
-    void fetch("/api/company/report-defaults", { credentials: "include" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("failed");
-        return (await response.json()) as { reportDefaults?: unknown };
-      })
+    void loadMvCompanyReportDefaults<{ reportDefaults?: unknown }>()
       .then((data) => {
         if (cancelled) return;
         setWordTemplates(companyDocumentTemplateOptions(data.reportDefaults, "word"));
         setPptxTemplates(companyDocumentTemplateOptions(data.reportDefaults, "pptx"));
       })
-      .catch(() => {
+      .catch((error) => {
         if (!cancelled) {
+          console.error("[final-report] company templates load failed", error);
           setWordTemplates([]);
           setPptxTemplates([]);
+          setTemplatesFailed(true);
         }
       })
       .finally(() => {
@@ -555,16 +583,15 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, templatesReload]);
 
   // Live: a Word/PowerPoint template added, renamed or removed in the company
   // settings updates the pickers here. A template that no longer exists is
   // deselected by the effects below, so it can never be exported by mistake.
   const refreshTemplatesLive = useCallback(async () => {
     try {
-      const response = await fetch("/api/company/report-defaults", { credentials: "include", cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as { reportDefaults?: unknown };
+      // تغيّر في إعدادات الشركة: جلب جديد دائمًا (يرد ‎304‎ بلا جسم إن لم يتغير شيء فعلًا)
+      const data = await loadMvCompanyReportDefaults<{ reportDefaults?: unknown }>({ forceRefresh: true });
       setWordTemplates(companyDocumentTemplateOptions(data.reportDefaults, "word"));
       setPptxTemplates(companyDocumentTemplateOptions(data.reportDefaults, "pptx"));
     } catch {
@@ -616,7 +643,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     });
     let cancelled = false;
     void readFinalReportPreviewCacheAsync(
-      finalReportPreviewCacheKey(projectId, format),
+      finalReportPreviewCacheKey(projectId, format, previewUserId),
       stamp,
     ).then((cached) => {
       if (cancelled || !cached) return;
@@ -627,6 +654,9 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
           source: format,
           url: URL.createObjectURL(cached.blob),
           mediaStamp: project.reportMediaStamp,
+          pdf: cached.capturedAt
+            ? { blob: cached.blob, name: reportPdfFileName(project.name), capturedAt: cached.capturedAt }
+            : undefined,
         };
       });
     });
@@ -635,6 +665,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     };
   }, [
     activeTab,
+    previewUserId,
     project,
     projectId,
     selectedPptxTemplateId,
@@ -699,17 +730,25 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     blob: Blob,
     stamp: string,
     mediaStamp: string | undefined,
+    capturedAt: number,
+    projectName: string,
   ) => {
     setPreview((current) => {
       if (current?.url) URL.revokeObjectURL(current.url);
-      return { source, url: URL.createObjectURL(blob), mediaStamp };
+      return {
+        source,
+        url: URL.createObjectURL(blob),
+        mediaStamp,
+        pdf: { blob, name: reportPdfFileName(projectName), capturedAt },
+      };
     });
-    writeFinalReportPreviewCache(finalReportPreviewCacheKey(projectId, source), {
+    writeFinalReportPreviewCache(finalReportPreviewCacheKey(projectId, source, previewUserId), {
       source,
       blob,
       stamp,
+      capturedAt,
     });
-  }, [projectId]);
+  }, [projectId, previewUserId]);
 
   const selectCompanyDocumentTemplate = useCallback(async (
     format: ReportFormat,
@@ -731,20 +770,15 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     setBusy("template-selection");
     setBusyLabel(t("report.finalReportPage.savingTemplateSelection"));
 
-    const reportData: MvProjectReportData = {
-      ...(project.reportData ?? {}),
-      ...(format === "word" ? { wordTemplateId: templateId } : { pptxTemplateId: templateId }),
-    };
+    const changed: MvProjectReportData = format === "word" ? { wordTemplateId: templateId } : { pptxTemplateId: templateId };
+    const reportData: MvProjectReportData = { ...(project.reportData ?? {}), ...changed };
     try {
+      // الحقل الذي تغيّر فقط: الخادم يدمج ‎reportData‎ مفتاحًا مفتاحًا، فلا تُمسح تعديلات تبويب آخر
       const response = await fetch(`/api/mv/projects/${encodeURIComponent(projectId)}?permissionScope=reports`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: project.name,
-          reportType: project.reportType ?? "simple",
-          reportData,
-        }),
+        body: JSON.stringify({ reportData: changed }),
       });
       if (!response.ok) throw new Error();
       const payload = (await response.json()) as { project?: MvProject };
@@ -891,6 +925,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
           : t("report.finalReportPage.preparingPdf"),
       );
       try {
+        const capturedAt = Date.now();
         const projectName = project.name || t("projects.table.project");
         const mediaStamp = await confirmReportMedia();
         const mergeInput = await prepareMvWordMergeInput({
@@ -940,6 +975,8 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
             mediaStamp,
           }),
           mediaStamp,
+          capturedAt,
+          projectName,
         );
         toast({ description: t("report.finalReportPage.previewReady") });
       } catch (error) {
@@ -977,6 +1014,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
           : t("report.finalReportPage.preparingPdf"),
       );
       try {
+        const capturedAt = Date.now();
         const projectName = project.name || t("projects.table.project");
         const mediaStamp = await confirmReportMedia();
         const result = await mergePptxReportTemplateViaServer({
@@ -1020,6 +1058,8 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
             mediaStamp,
           }),
           mediaStamp,
+          capturedAt,
+          projectName,
         );
         toast({ description: t("report.finalReportPage.previewReady") });
       } catch (error) {
@@ -1065,7 +1105,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
   const finalValueLabel =
     finalValue == null
       ? t("report.finalReportPage.valueUnset")
-      : numberFormatter.format(finalValue);
+      : formatFinalValueAmount(finalValue, isArabic ? "ar" : "en");
 
   const renderDocumentReportTab = (format: ReportFormat) => {
     const isWord = format === "word";
@@ -1205,6 +1245,19 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
               >
                 {templatesLoading
                   ? t("report.finalReportPage.loadingTemplates")
+                  : templatesFailed
+                    ? (
+                      <>
+                        {t("report.finalReportPage.templatesLoadFailed")}{" "}
+                        <button
+                          type="button"
+                          className="underline underline-offset-2"
+                          onClick={() => setTemplatesReload((value) => value + 1)}
+                        >
+                          {t("common.retry")}
+                        </button>
+                      </>
+                    )
                   : templates.length
                     ? t("report.finalReportPage.chooseTemplateToShowActions")
                     : isWord
@@ -1217,7 +1270,15 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
 
         {activePreview ? (
           <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-            <div className="flex justify-end border-b border-slate-100 bg-slate-50/80 px-2.5 py-2">
+            <div className="flex justify-end gap-2 border-b border-slate-100 bg-slate-50/80 px-2.5 py-2">
+              {activePreview.pdf ? (
+                <MvTaqeemApprovePdfButton
+                  projectId={projectId}
+                  pdf={activePreview.pdf}
+                  draft={project?.reportData?.reportPresentationDraft !== false}
+                  className="h-8 gap-1.5 rounded-lg border-emerald-200 text-[10.5px] font-black text-emerald-800 hover:bg-emerald-50"
+                />
+              ) : null}
               <Button
                 asChild
                 variant="outline"

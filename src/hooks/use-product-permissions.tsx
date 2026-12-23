@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
-import { ShieldX } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { ArrowRight, ShieldX } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useAuthTracking } from "@/components/auth-tracking-provider";
 import { toApiUrl } from "@/lib/api-url";
 import type { ValueTechProductId } from "@/lib/value-tech-products";
@@ -24,6 +25,8 @@ function usePermissionResource(productId: ValueTechProductId, enabled = true): P
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const requestId = useRef(0);
+  /** لمن تخص الصلاحيات المعروضة الآن (المنتج + المستخدم + الشركة + الدور). */
+  const payloadKeyRef = useRef<string | null>(null);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
@@ -38,18 +41,27 @@ function usePermissionResource(productId: ValueTechProductId, enabled = true): P
       return () => { active = false; };
     }
     if (!user) {
+      payloadKeyRef.current = null;
       setPayload({ productId, unrestricted: false, grants: [] });
       setLoading(false);
       return () => { active = false; };
     }
+    const principalKey = `${productId}:${user.id}:${user.companyId ?? ""}:${user.role}`;
     if (user.role === "company_admin" || user.role === "super_admin") {
+      payloadKeyRef.current = principalKey;
       setPayload({ productId, unrestricted: true, grants: [] });
       setLoading(false);
       return () => { active = false; };
     }
-    // Fail closed while refreshing so a revoked control can never remain interactive.
-    setPayload(null);
-    setLoading(true);
+    // نفس المستخدم (تركيز النافذة، تغيير المسار، تحديث الصلاحيات): تبقى الصلاحيات الأخيرة معروضة
+    // ويُحدَّث في الخلفية، فلا تُهدم الصفحة ولا يضيع تعديل غير محفوظ. الخادم يفرض الصلاحيات في كل طلب.
+    // أول تحميل أو مستخدم/شركة/دور آخر: لا صلاحيات حتى يصل الرد (هيكل التحميل).
+    const background = payloadKeyRef.current === principalKey;
+    if (!background) {
+      payloadKeyRef.current = null;
+      setPayload(null);
+      setLoading(true);
+    }
     fetch(toApiUrl(`/api/company/permissions/effective?productId=${encodeURIComponent(productId)}`), {
       credentials: "include",
       cache: "no-store",
@@ -58,8 +70,18 @@ function usePermissionResource(productId: ValueTechProductId, enabled = true): P
         if (!response.ok) throw new Error("permissions_unavailable");
         return response.json() as Promise<EffectiveResponse>;
       })
-      .then((next) => { if (active && requestId.current === currentRequest) setPayload(next); })
-      .catch(() => { if (active && requestId.current === currentRequest) setPayload({ productId, unrestricted: false, grants: [] }); })
+      .then((next) => {
+        if (!active || requestId.current !== currentRequest) return;
+        payloadKeyRef.current = principalKey;
+        setPayload(next);
+      })
+      .catch(() => {
+        if (!active || requestId.current !== currentRequest) return;
+        // فشل تحديث في الخلفية لا يسحب الصلاحيات المعروضة؛ فشل أول تحميل يبقى مغلقًا كما كان.
+        if (background) return;
+        payloadKeyRef.current = principalKey;
+        setPayload({ productId, unrestricted: false, grants: [] });
+      })
       .finally(() => { if (active && requestId.current === currentRequest) setLoading(false); });
     return () => { active = false; };
   }, [authLoading, enabled, productId, revision, user?.companyId, user?.id, user?.role]);
@@ -173,19 +195,36 @@ function requiredPageGrant(pathname: string, productId: ValueTechProductId): str
   return "project_workflow.access";
 }
 
+/**
+ * «لا تملك صلاحية لهذه الصفحة» مع زر رجوع: للصفحة التي لا تشملها صلاحيات المستخدم،
+ * أو حين يرد الخادم ‎403‎ على بياناتها (استخراج البيانات، العملاء، السلة).
+ */
+export function NoPagePermission({ fallbackHref = "/" }: { fallbackHref?: string }) {
+  const router = useRouter();
+  const goBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) router.back();
+    else router.push(fallbackHref);
+  };
+  return (
+    <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm" dir="rtl">
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700"><ShieldX className="h-6 w-6" /></span>
+      <h1 className="mt-4 text-lg font-black text-slate-900">لا تملك صلاحية لهذه الصفحة</h1>
+      <p className="mt-2 text-sm leading-7 text-slate-600">اطلب من مدير الشركة إضافة الصفحة أو الإجراء إلى صلاحياتك داخل هذا النظام.</p>
+      <Button type="button" variant="outline" className="mt-5 gap-2 rounded-xl font-bold" onClick={goBack}>
+        <ArrowRight className="h-4 w-4" aria-hidden />
+        رجوع
+      </Button>
+    </div>
+  );
+}
+
 export function ProductPermissionGate({ productId, children }: { productId: ValueTechProductId; children: React.ReactNode }) {
   const pathname = usePathname();
   const { can, loading } = useProductPermissions(productId);
   const required = requiredPageGrant(pathname, productId);
   if (loading) return <div className="min-h-40 animate-pulse rounded-2xl border border-slate-200 bg-slate-100" />;
   if (required && !can(required)) {
-    return (
-      <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm" dir="rtl">
-        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700"><ShieldX className="h-6 w-6" /></span>
-        <h1 className="mt-4 text-lg font-black text-slate-900">لا تملك صلاحية الوصول إلى هذه الصفحة</h1>
-        <p className="mt-2 text-sm leading-7 text-slate-600">اطلب من مدير الشركة إضافة الصفحة أو الإجراء إلى صلاحياتك داخل هذا النظام.</p>
-      </div>
-    );
+    return <NoPagePermission fallbackHref={productId === "machine-valuation" ? "/machine-valuation/projects" : "/"} />;
   }
   return children;
 }

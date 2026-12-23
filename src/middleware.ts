@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { foreignOriginResponse } from "@/lib/mv-origin-guard";
 
 /**
  * يعيد كتابة مسارات فاليو تك العامة إلى مسار Next واحد (`/w/...`) حتى يُجمَّع مسار واحد فقط
@@ -25,9 +26,20 @@ const MV_STATIC_SEGMENTS = new Set(["projects", "settings", "company", "report-s
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  /** إعادة توجيه لمسار آخر مع الحفاظ على معاملات الرابط (‎?...‎). */
+  const redirectTo = (path: string) => {
+    const url = request.nextUrl.clone();
+    url.pathname = path;
+    return NextResponse.redirect(url);
+  };
 
   if (pathname === "/favicon.ico") {
     return NextResponse.rewrite(new URL("/icon.png", request.url));
+  }
+
+  // كل ‎/api‎ (الوكيل العام وكل route handler له كود خاص): كتابة من موقع آخر تُرفض قبل أن تصل للـ handler.
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    return foreignOriginResponse(request) ?? NextResponse.next();
   }
 
   if (pathname.startsWith("/api") || pathname.startsWith("/_next") || pathname.startsWith("/favicon")) {
@@ -39,11 +51,11 @@ export function middleware(request: NextRequest) {
   }
 
   if (pathname === "/machine-valuation") {
-    return NextResponse.redirect(new URL("/machine-valuation/projects", request.url));
+    return redirectTo("/machine-valuation/projects");
   }
 
   if (pathname === "/machine-valuation/dashboard") {
-    return NextResponse.redirect(new URL("/machine-valuation/projects", request.url));
+    return redirectTo("/machine-valuation/projects");
   }
 
   const mvSegments = pathname.split("/").filter(Boolean);
@@ -53,9 +65,7 @@ export function middleware(request: NextRequest) {
     mvSegments[2] === "workflow" &&
     mvSegments[3] === "folders"
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/asset-images`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/asset-images`);
   }
 
   if (
@@ -64,9 +74,7 @@ export function middleware(request: NextRequest) {
     mvSegments[2] === "workflow" &&
     mvSegments[3] === "process"
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/import`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/import`);
   }
 
   if (
@@ -75,9 +83,7 @@ export function middleware(request: NextRequest) {
     mvSegments[2] === "workflow" &&
     mvSegments[3] === "images"
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/asset-images`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/asset-images`);
   }
 
   if (
@@ -86,9 +92,7 @@ export function middleware(request: NextRequest) {
     mvSegments[2] === "workflow" &&
     mvSegments[3] === "valuation"
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/valuation`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/valuation`);
   }
 
   if (
@@ -96,9 +100,7 @@ export function middleware(request: NextRequest) {
     mvSegments[0] === "machine-valuation" &&
     mvSegments[2] === "legacy"
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/report-data`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/report-data`);
   }
 
   if (
@@ -106,9 +108,7 @@ export function middleware(request: NextRequest) {
     mvSegments[0] === "machine-valuation" &&
     mvSegments[2] === "workflow"
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/report-data`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/report-data`);
   }
 
   if (
@@ -116,9 +116,7 @@ export function middleware(request: NextRequest) {
     mvSegments[0] === "machine-valuation" &&
     !MV_STATIC_SEGMENTS.has(mvSegments[1] ?? "")
   ) {
-    return NextResponse.redirect(
-      new URL(`/machine-valuation/${mvSegments[1]}/workflow/report-data`, request.url),
-    );
+    return redirectTo(`/machine-valuation/${mvSegments[1]}/workflow/report-data`);
   }
 
   for (const prefix of PREFIX_REWRITES) {
@@ -138,6 +136,7 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/api/:path*",
     "/support",
     "/developer-requests",
     "/value-tech",

@@ -1,5 +1,6 @@
 "use client";
 
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -38,6 +39,8 @@ import { MvErrorState, MvPageLoading, MvTopBar } from "./mv-ui";
 import type { MvProject } from "./types"
 import { mvErrorMessage, mvFetchJson } from "./mv-api-client";
 import { useMvI18n } from "./mv-i18n";
+import { useMvLiveRefresh } from "./mv-realtime";
+import { mvDisplaySheetName } from "./mv-display-text";
 
 const ACCEPTED_ASSET_FILES =
   ".xlsx,.xlsm,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroenabled.12,application/vnd.ms-excel,text/csv,application/csv,application/zip,application/octet-stream";
@@ -286,6 +289,8 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
   const [sheetDisplayName, setSheetDisplayName] = useState<string | null>(null);
   const originalSheetNameRef = useRef<string | null>(null);
   const importTouchedRef = useRef(false);
+  /** يزيد مع كل تغيير محلي لقائمة الأوراق (رفع، إنشاء، حذف، تسمية): رد تحديث بدأ قبله قديم. */
+  const importLocalSeqRef = useRef(0);
 
   const handleSheetDimensionsChange = useCallback(
     (payload: {
@@ -295,6 +300,7 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
       columnCount: number;
     }) => {
       importTouchedRef.current = true;
+      importLocalSeqRef.current += 1;
       setImportResult((prev) => {
         if (!prev) return prev;
         return updateSheetStatsInImportResult(
@@ -441,8 +447,9 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
     if (typeof window === "undefined") return;
     if (!importHydrated) return;
     if (importResult) {
-      window.sessionStorage.setItem(storageKey, JSON.stringify(importResult));
-      window.localStorage.setItem(persistentStorageKey, JSON.stringify(importResult));
+      const raw = JSON.stringify(importResult);
+      writeStorageOrForget(window.sessionStorage, storageKey, raw);
+      writeStorageOrForget(window.localStorage, persistentStorageKey, raw);
     } else {
       window.sessionStorage.removeItem(storageKey);
       window.localStorage.removeItem(persistentStorageKey);
@@ -477,6 +484,7 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
       }
       const result = normalizeImportResult(JSON.parse(text) as AssetImportResult);
       importTouchedRef.current = true;
+      importLocalSeqRef.current += 1;
       setImportResult((prev) => mergeImportResults(prev, result));
       setRefreshToken((c) => c + 1);
       toast({ description: t("import.success") });
@@ -530,18 +538,21 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
         importId: result.importId,
         ...(sheetName ? { sheetName } : {}),
       });
-      await Promise.all(
-        Array.from({ length: 9 }, () =>
-          fetch("/api/assets/rows", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: addRowBody,
-          }),
-        ),
-      );
+      // واحد بعد الآخر: الخادم يعطي كل صف (أكبر رقم + 1)، فالطلبات المتزامنة تأخذ الرقم نفسه.
+      let failedRows = 0;
+      for (let i = 0; i < 9; i += 1) {
+        const ok = await fetch("/api/assets/rows", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: addRowBody,
+        }).then((res) => res.ok, () => false);
+        if (!ok) failedRows += 1;
+      }
+      if (failedRows > 0) setUploadError(t("import.assetData.createRowsFailed", { n: failedRows }));
 
       importTouchedRef.current = true;
+      importLocalSeqRef.current += 1;
       setImportResult((prev) => mergeImportResults(prev, result));
       setManualImportId(result.importId);
       setManualSheetName(sheetName);
@@ -556,12 +567,60 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
 
   const [isDeletingAll, setIsDeletingAll] = useState(false);
 
+  // ورقة استوردها أو حذفها أو أعاد تسميتها زميل تظهر هنا مباشرة. لا تحديث أثناء رفع أو حذف أو إنشاء
+  // أو تسمية، ولا والجدول مفتوح (الجدول نفسه يتحدث مباشرة)؛ يُطبَّق آخر ما وصل بعد انتهائها.
+  const importLiveBusy =
+    isUploading || isCreatingManual || deletingSheet !== null || isDeletingAll ||
+    viewingSheet !== null || manualGridOpen || sheetDisplayName !== null;
+  const importLiveBusyRef = useRef(importLiveBusy);
+  importLiveBusyRef.current = importLiveBusy;
+  const importLiveMissedRef = useRef(false);
+  const refreshImportsLive = useCallback(async () => {
+    const seqAtStart = importLocalSeqRef.current;
+    const persisted = normalizeImportResult(
+      await mvFetchJson<AssetImportResult>(
+        `/api/assets/imports?projectId=${encodeURIComponent(projectId)}`,
+        {},
+        {
+          cacheKey: `asset-import-summary:${projectId}`,
+          cacheTtlMs: 3_000,
+          forceRefresh: true,
+          retries: 0,
+          timeoutMs: 12_000,
+          trackLoading: false,
+        },
+      ),
+    );
+    if (persisted.projectId !== projectId) return;
+    // حُذفت ورقة أو أُعيدت تسميتها هنا بعد بدء الطلب، أو عملية جارية: الرد قديم، ويُعاد بعد انتهائها.
+    if (importLocalSeqRef.current !== seqAtStart || importLiveBusyRef.current) {
+      importLiveMissedRef.current = true;
+      return;
+    }
+    importLiveMissedRef.current = false;
+    const next = persisted.summary.sheets.length > 0 ? persisted : null;
+    setImportResult((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+    if (next) syncStoredActiveSheetRef(next);
+    else writeActiveImportSheetRef(projectId, null);
+  }, [projectId, syncStoredActiveSheetRef]);
+  useMvLiveRefresh(projectId, refreshImportsLive, {
+    resources: ["assets"],
+    enabled: importHydrated,
+    paused: importLiveBusy,
+  });
+  useEffect(() => {
+    if (!importHydrated || importLiveBusy || !importLiveMissedRef.current) return;
+    importLiveMissedRef.current = false;
+    void refreshImportsLive().catch(() => undefined);
+  }, [importHydrated, importLiveBusy, refreshImportsLive]);
+
   const handleDeleteAll = async () => {
     if (!canDelete) return;
     if (!importResult) return;
     if (!window.confirm(t("import.assetData.deleteAllConfirm"))) return;
     setIsDeletingAll(true);
     setUploadError("");
+    let deletedCount = 0;
     try {
       const sheetsToDelete = withSheetImportIds(importResult).summary.sheets;
       for (const s of sheetsToDelete) {
@@ -583,8 +642,10 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
           } catch { /* ignore */ }
           throw new Error(msg);
         }
+        deletedCount += 1;
       }
       importTouchedRef.current = true;
+      importLocalSeqRef.current += 1;
       setImportResult(null);
       writeActiveImportSheetRef(projectId, null);
       setViewingSheet(null);
@@ -592,6 +653,27 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
       toast({ description: t("import.deletedAllSheets") });
     } catch (e) {
       setUploadError(e instanceof Error ? e.message : t("import.assetData.deleteAllFailed"));
+      if (deletedCount > 0) {
+        // حُذف جزء فقط: القائمة من الخادم بدل بقاء أوراق محذوفة على الشاشة
+        importTouchedRef.current = true;
+        importLocalSeqRef.current += 1;
+        try {
+          const fresh = normalizeImportResult(
+            await mvFetchJson<AssetImportResult>(
+              `/api/assets/imports?projectId=${encodeURIComponent(projectId)}`,
+              {},
+              { cacheKey: `asset-import-summary:${projectId}`, forceRefresh: true, retries: 1, timeoutMs: 12_000, trackLoading: false },
+            ),
+          );
+          const next = fresh.summary.sheets.length > 0 ? fresh : null;
+          setImportResult(next);
+          if (!next) writeActiveImportSheetRef(projectId, null);
+          setViewingSheet(null);
+        } catch {
+          // تبقى رسالة الخطأ؛ التحديث التالي يجلب القائمة
+        }
+        setRefreshToken((c) => c + 1);
+      }
     } finally {
       setIsDeletingAll(false);
     }
@@ -628,6 +710,7 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
       }
       const next = stripSheetFromImportResult(importResult, sheet.sheetName, sid);
       importTouchedRef.current = true;
+      importLocalSeqRef.current += 1;
       setImportResult(next);
       if (!next) writeActiveImportSheetRef(projectId, null);
       if (
@@ -785,7 +868,7 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[11px] font-semibold text-slate-900">
-                      {s.sheetName}
+                      {mvDisplaySheetName(s.sheetName)}
                     </p>
                     <p className="text-[10px] text-slate-500">
                       {t("import.assetData.rowsColumns", {
@@ -898,6 +981,7 @@ export default function MvAssetDataWorkspace({ projectId }: MvAssetDataWorkspace
                   setViewingSheet((prev) => prev ? { ...prev, sheetName: newName } : prev);
                 }
                 importTouchedRef.current = true;
+                importLocalSeqRef.current += 1;
                 setImportResult((prev) => {
                   if (!prev) return prev;
                   return {

@@ -4,6 +4,7 @@ import {
   isMvTransientError,
   MvApiError,
   mvFetchJson,
+  newIdempotencyKey,
 } from "./mv-api-client";
 import {
   writeProjectSummaryCache,
@@ -36,8 +37,26 @@ function isNotFoundError(error: unknown): boolean {
   return error instanceof MvApiError && error.status === 404;
 }
 
+/**
+ * انتهاء المهلة لا يعني أن الخادم لم ينفّذ الاستنساخ: قد يكمله بعد أن يتوقف المتصفح عن الانتظار.
+ * لذلك لا يُعاد بالمسار البديل حتى لا يُكتب مرتين؛ يظهر الخطأ ويعيد المستخدم المحاولة بنفسه.
+ */
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof MvApiError && (error.kind === "timeout" || error.status === 408 || error.status === 504);
+}
+
 function shouldFallbackClone(error: unknown): boolean {
+  if (isTimeoutError(error)) return false;
   return isNotFoundError(error) || isMvTransientError(error);
+}
+
+/** لا تُنسخ من المشروع المصدر: رقم التقرير والقيمة النهائية وتفقيطها (تبقى قيم المشروع الحالي). مثل الخادم. */
+export const REPORT_DATA_CLONE_SKIPPED_KEYS = ["reportReference", "finalValue", "finalValueWords"] as const;
+
+export function reportDataForClone(reportData: MvProjectReportData): MvProjectReportData {
+  const copy: Record<string, unknown> = { ...reportData };
+  for (const key of REPORT_DATA_CLONE_SKIPPED_KEYS) delete copy[key];
+  return copy as MvProjectReportData;
 }
 
 async function cloneReportDataViaGetPatch(args: {
@@ -56,8 +75,9 @@ async function cloneReportDataViaGetPatch(args: {
       timeoutMs: 45_000,
     },
   );
-  const reportData = sourcePayload.project?.reportData as MvProjectReportData | undefined;
-  if (!hasMeaningfulSimpleReportData(reportData)) {
+  const sourceData = sourcePayload.project?.reportData as MvProjectReportData | undefined;
+  const reportData = sourceData ? reportDataForClone(sourceData) : undefined;
+  if (!reportData || !hasMeaningfulSimpleReportData(reportData)) {
     return { empty: true, project: null };
   }
 
@@ -66,6 +86,7 @@ async function cloneReportDataViaGetPatch(args: {
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
+      // الحفظ يدمج مع بيانات المشروع الحالي، فالحقول المستثناة تبقى كما هي فيه
       body: JSON.stringify({ reportData }),
     },
     {
@@ -200,7 +221,8 @@ export async function duplicateMvProject(args: {
     "/api/mv/projects",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      // نفس المفتاح في إعادة المحاولة التلقائية: الخادم يرجع المشروع نفسه بدل إنشاء نسخة ثانية
+      headers: { "Content-Type": "application/json", "Idempotency-Key": newIdempotencyKey() },
       body: JSON.stringify(createBody),
     },
     { timeoutMs: 60_000, retries: 1, retryMutations: true },

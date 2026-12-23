@@ -36,6 +36,8 @@ type MvFetchOptions = {
   loadingLabel?: string;
   /** Allow retries for POST/PATCH/PUT/DELETE on timeout / 5xx (idempotent ops only). */
   retryMutations?: boolean;
+  /** ‎304 Not Modified‎ مقبول (الطلب أرسل ‎If-None-Match‎ من الذاكرة). */
+  acceptNotModified?: boolean;
 };
 
 type JsonCacheRow = {
@@ -49,6 +51,11 @@ type JsonCacheRow = {
 };
 
 const jsonRequestCache = new Map<string, JsonCacheRow>();
+/**
+ * آخر رد (و‎ETag‎ الخادم) لكل مفتاح طلب بخيار ‎etag‎: إعادة الجلب ترسل ‎If-None-Match‎ فيرد الخادم ‎304‎ بلا جسم
+ * إن لم يتغير شيء. في الذاكرة فقط (لا كاش متصفح)، ويُمسح مع تغيّر الدخول.
+ */
+const etagResponseCache = new Map<string, { etag: string; value: unknown }>();
 
 // Cache keys intentionally do not encode a tenant. Clear the complete memory
 // cache whenever authentication changes so a stale response cannot cross the
@@ -56,6 +63,7 @@ const jsonRequestCache = new Map<string, JsonCacheRow>();
 if (typeof window !== "undefined") {
   window.addEventListener(AUTH_CONTEXT_CHANGED_EVENT, () => {
     jsonRequestCache.clear();
+    etagResponseCache.clear();
   });
 }
 
@@ -224,7 +232,7 @@ export async function mvFetch(
           cache: "no-store",
           signal: controller.signal,
         });
-        if (response.ok) return response;
+        if (response.ok || (options.acceptNotModified && response.status === 304)) return response;
 
         if (attempt < retries && canRetry(method, response.status, options)) {
           await delayWithSignal(retryAfterMs(response, attempt, retryBaseMs), init.signal);
@@ -273,6 +281,8 @@ export async function mvFetchJson<T>(
     /** How long a successful response stays usable after freshness expires (SWR). */
     staleTtlMs?: number;
     forceRefresh?: boolean;
+    /** إعادة الجلب بـ ‎If-None-Match‎ (رد ‎304‎ يعيد آخر بيانات في الذاكرة). يلزم ‎cacheKey‎. */
+    etag?: boolean;
   } = {},
 ): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
@@ -310,10 +320,44 @@ export async function mvFetchJson<T>(
   return startJsonRequest<T>(input, init, options, cacheKey, freshTtl, staleTtl);
 }
 
+function fetchJsonValue<T>(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  options: MvFetchOptions & { etag?: boolean },
+  cacheKey: string | undefined,
+): Promise<T> {
+  const etagKey = options.etag && cacheKey ? cacheKey : undefined;
+  const known = etagKey ? etagResponseCache.get(etagKey) : undefined;
+  let requestInit = init;
+  if (known) {
+    const headers = new Headers(init.headers);
+    headers.set("If-None-Match", known.etag);
+    requestInit = { ...init, headers };
+  }
+  return mvFetch(input, requestInit, { ...options, acceptNotModified: Boolean(known) }).then(async (response) => {
+    if (known && response.status === 304) return known.value as T;
+    let value: T;
+    try {
+      value = await response.json() as T;
+    } catch {
+      throw new MvApiError(mvT()("errors.api.serverInvalidResponse"), {
+        status: response.status,
+        kind: "server",
+      });
+    }
+    if (etagKey) {
+      const etag = response.headers.get("etag");
+      if (etag) etagResponseCache.set(etagKey, { etag, value });
+      else etagResponseCache.delete(etagKey);
+    }
+    return value;
+  });
+}
+
 async function startJsonRequest<T>(
   input: RequestInfo | URL,
   init: RequestInit,
-  options: MvFetchOptions,
+  options: MvFetchOptions & { etag?: boolean },
   cacheKey: string | undefined,
   freshTtl: number,
   staleTtl: number,
@@ -321,16 +365,7 @@ async function startJsonRequest<T>(
   // A shared cached request must outlive the tab/component that created it.
   // Each caller cancels only its own wait through waitWithSignal below.
   const requestInit = cacheKey && init.signal ? { ...init, signal: undefined } : init;
-  const promise = mvFetch(input, requestInit, options).then(async (response) => {
-    try {
-      return await response.json() as T;
-    } catch {
-      throw new MvApiError(mvT()("errors.api.serverInvalidResponse"), {
-        status: response.status,
-        kind: "server",
-      });
-    }
-  });
+  const promise = fetchJsonValue<T>(input, requestInit, options, cacheKey);
 
   if (cacheKey) {
     const row: JsonCacheRow = {
@@ -361,7 +396,7 @@ async function startJsonRequest<T>(
 function refreshJsonCache<T>(
   input: RequestInfo | URL,
   init: RequestInit,
-  options: MvFetchOptions,
+  options: MvFetchOptions & { etag?: boolean },
   cacheKey: string,
   freshTtl: number,
   staleTtl: number,
@@ -372,16 +407,7 @@ function refreshJsonCache<T>(
 
   const staleResolved = existing?.hasResolved ? existing.resolved : undefined;
   const requestInit = { ...init, signal: undefined };
-  const promise = mvFetch(input, requestInit, options).then(async (response) => {
-    try {
-      return await response.json() as T;
-    } catch {
-      throw new MvApiError(mvT()("errors.api.serverInvalidResponse"), {
-        status: response.status,
-        kind: "server",
-      });
-    }
-  });
+  const promise = fetchJsonValue<T>(input, requestInit, options, cacheKey);
 
   const row: JsonCacheRow = {
     expiresAt: null,
@@ -416,6 +442,12 @@ export function peekMvApiCache<T>(cacheKey: string): T | null {
   if (!cached?.hasResolved) return null;
   if (cached.staleExpiresAt <= Date.now()) return null;
   return cached.resolved as T;
+}
+
+/** مفتاح عدم تكرار لطلب إنشاء (‎Idempotency-Key‎): يبقى نفسه في إعادة المحاولة فلا يتكرر الإنشاء. */
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
 export function seedMvApiCache<T>(cacheKey: string, value: T, ttlMs = 45_000, staleTtlMs?: number) {

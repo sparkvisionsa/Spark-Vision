@@ -99,6 +99,7 @@ import {
   type MvSceCertificateStore,
 } from "./mv-sce-certificate-store";
 import { MvReportExportMenu, type MvReportExportFormat } from "./mv-report-export-menu";
+import { MvTaqeemApprovePdfButton, type MvExportedReportPdf } from "./mv-taqeem-approve-pdf-button";
 import { MvWordTemplateModal, type MvReportTemplateTab } from "./mv-word-template-modal";
 import { buildMvWordImageLayout } from "./mv-word-template-settings";
 import {
@@ -117,6 +118,7 @@ import { downloadPptxFromPngSlides, type PptxImageSlide } from "@/lib/pptx-expor
 import { MvWorkflowPageFrame } from "./mv-workflow-page-frame";
 import { MvErrorState } from "./mv-ui";
 import { mvErrorMessage, mvFetchJson } from "./mv-api-client";
+import { loadMvCompanyReportDefaults } from "./mv-company-report-defaults";
 import { useMvI18n, getMvT, type MvT } from "./mv-i18n";
 import { ReportRichSelectionToolbar } from "./mv-report-rich-selection-toolbar";
 import { MvValuationReportDocumentBody } from "./mv-valuation-report-document-body";
@@ -300,8 +302,13 @@ function isReportChromeNode(node: Element) {
 
 function mvExportToastDescription(error: unknown, fallbackKey: string, t: MvT): string {
   if (!(error instanceof Error)) return t(fallbackKey);
-  if (error.message.startsWith("report.")) return t(error.message);
-  return error.message;
+  if (error.message.startsWith("report.")) {
+    return t(error.message, (error as Error & { i18nVars?: Record<string, string | number> }).i18nVars);
+  }
+  // رسائلنا ورسائل الخادم عربية؛ رسالة تقنية إنجليزية (html2canvas / jsPDF) تبقى في السجل فقط
+  if (/[\u0600-\u06FF]/.test(error.message)) return error.message;
+  console.error("report export failed", error);
+  return t(fallbackKey);
 }
 
 /** يضمن التقاط الصفحات العريضة والمحتوى الممتد دون قص في html2canvas */
@@ -349,9 +356,8 @@ function assertReportSheetsFit(root: HTMLElement) {
   if (overflowing.length > 0) {
     const listed = overflowing.slice(0, 5).join("، ");
     const suffix = overflowing.length > 5 ? "…" : "";
-    throw new Error(
-      `يوجد محتوى أطول من مساحة A4 في الصفحة ${listed}${suffix}. قسّم المحتوى أو أضف صفحات للمرفق قبل التصدير حتى لا يتم قص أي جزء.`,
-    );
+    // مفتاح ترجمة + أرقام الصفحات: يُعرض بلغة الواجهة في رسالة التصدير
+    throw Object.assign(new Error("report.export.pageOverflow"), { i18nVars: { pages: `${listed}${suffix}` } });
   }
 }
 
@@ -2487,13 +2493,6 @@ export default function MvValuationReportWorkspace({
     };
   }, [load, projectId]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void import("jspdf");
-      void import("html2canvas");
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [projectId]);
 
   useEffect(() => {
     projectRef.current = project;
@@ -2568,9 +2567,7 @@ export default function MvValuationReportWorkspace({
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/company/report-defaults", { credentials: "include" });
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as {
+        const data = await loadMvCompanyReportDefaults<{
           companyName?: string;
           logoDataUrl?: string | null;
           commercialRegistration?: string | null;
@@ -2602,7 +2599,8 @@ export default function MvValuationReportWorkspace({
             wordTemplate?: unknown;
             pptxTemplate?: unknown;
           } | null;
-        };
+        }>();
+        if (cancelled) return;
         if (Object.prototype.hasOwnProperty.call(data, "reportDefaults")) {
           setCompanyDocumentTemplates(companyDocumentTemplatesAvailability(data.reportDefaults));
         }
@@ -2883,11 +2881,15 @@ export default function MvValuationReportWorkspace({
     }
   }, [loadAssetMedia, projectId, refreshAssetMediaLive, refreshAttachments, t, toast]);
 
+  /** آخر PDF صُدّر من هذه الصفحة، ليُعتمد كنسخة «قيمة» دون إنتاجه مرة ثانية. */
+  const [exportedPdf, setExportedPdf] = useState<MvExportedReportPdf | null>(null);
+
   const downloadAsPdf = useCallback(async () => {
     if (loading) return;
     if (!await ensureAttachmentsReady("pdf")) return;
     const hostedInIframe = typeof window !== "undefined" && window.parent !== window.self;
     if (!hostedInIframe && !await confirmReportTemplateData()) return;
+    const capturedAt = Date.now();
     setDownloadingPdf(true);
     setPdfExportProgress(3);
     setPdfExportLabel(t("report.export.preparing"));
@@ -2988,6 +2990,9 @@ export default function MvValuationReportWorkspace({
         setPdfExportLabel(t("report.export.savingPdf"));
         const safeName = (project?.name || "report").replace(/[\\/:*?"<>|]+/g, "-");
         pdf.save(`${safeName}-valuation-report.pdf`);
+        if (!hostedInIframe) {
+          setExportedPdf({ blob: pdf.output("blob"), name: `${safeName}-valuation-report.pdf`, capturedAt });
+        }
         setPdfExportProgress(100);
         exportOk = true;
         if (!hostedInIframe) {
@@ -3408,10 +3413,13 @@ export default function MvValuationReportWorkspace({
         .filter((file) => !file.mimeType?.startsWith("video/"))
         .map((file) => {
           const fileWithSource = file as MvDriveFile & { sourceUrl?: string };
-          const url =
-            fileWithSource.sourceUrl ||
-            `/api/mv/projects/${projectId}/files/${encodeURIComponent(String(file._id))}/download`;
-          return { url, caption: file.name };
+          // ملف مخزّن لدينا (حتى لو نُسخ من رابط خارجي): مسار التنزيل دائمًا؛ ‎sourceUrl‎ فقط بلا معرّف.
+          const storedId = /^[a-f0-9]{24}$/i.test(String(file._id)) ? String(file._id) : "";
+          const url = storedId
+            ? `/api/mv/projects/${projectId}/files/${encodeURIComponent(storedId)}/download`
+            : fileWithSource.sourceUrl ||
+              `/api/mv/projects/${projectId}/files/${encodeURIComponent(String(file._id))}/download`;
+          return { url, caption: file.name, ...(storedId ? { fileId: storedId } : {}) };
         })
         .filter((row) => Boolean(row.url)),
     [orderedImages, projectId],
@@ -4345,27 +4353,104 @@ export default function MvValuationReportWorkspace({
   useEffect(() => {
     const container = reportSectionsScrollRef.current;
     if (!container || loading) return;
-    let frame = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const cRect = container.getBoundingClientRect();
-        const anchor = cRect.top + 72;
-        let current: ReportSectionId = "report-cover";
-        for (const id of sectionIdsOrdered) {
-          const el = findReportAnchor(reportPdfRef.current, id);
-          if (!el) continue;
-          const top = el.getBoundingClientRect().top;
-          if (top <= anchor) current = id;
-        }
-        setActiveSection((prev) => (prev === current ? prev : current));
-      });
+    const ANCHOR_LINE_PX = 72;
+    /** القسم النشط = آخر قسم (بالترتيب) بدأ فوق خط ‎72px‎ من أعلى منطقة التمرير. */
+    const pickActive = (isAbove: (id: ReportSectionId) => boolean) => {
+      let current: ReportSectionId = "report-cover";
+      for (const id of sectionIdsOrdered) {
+        if (isAbove(id)) current = id;
+      }
+      setActiveSection((prev) => (prev === current ? prev : current));
     };
-    container.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
+    /** نفس نتيجة ‎findReportAnchor‎ لكل قسم، بمسح واحد للتقرير بدل مسح لكل قسم. */
+    const anchorsById = () => {
+      const root = reportPdfRef.current;
+      const map = new Map<string, HTMLElement>();
+      if (!root) return map;
+      if (root.id) map.set(root.id, root);
+      root.querySelectorAll<HTMLElement>("[id]").forEach((element) => {
+        if (!map.has(element.id)) map.set(element.id, element);
+      });
+      return map;
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      let frame = 0;
+      const onScroll = () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          const anchor = container.getBoundingClientRect().top + ANCHOR_LINE_PX;
+          const anchors = anchorsById();
+          pickActive((id) => {
+            const el = anchors.get(id);
+            return !!el && el.getBoundingClientRect().top <= anchor;
+          });
+        });
+      };
+      container.addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+      return () => {
+        container.removeEventListener("scroll", onScroll);
+        cancelAnimationFrame(frame);
+      };
+    }
+
+    // منطقة المراقبة تمتد من أعلى التقرير كله حتى خط ‎72px‎: القسم «داخلها» = بدايته فوق الخط.
+    // لا قياس مع كل تمرير؛ المتصفح يبلّغ فقط حين يعبر قسمٌ الخط.
+    const REACH_PX = 1_000_000;
+    let observer: IntersectionObserver | null = null;
+    let observed = new Map<string, HTMLElement>();
+    const above = new Set<Element>();
+    let observedHeight = -1;
+    const connect = () => {
+      observer?.disconnect();
+      above.clear();
+      observedHeight = container.clientHeight;
+      const bottomMargin = Math.min(0, ANCHOR_LINE_PX - observedHeight);
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) above.add(entry.target);
+            else above.delete(entry.target);
+          }
+          pickActive((id) => {
+            const el = observed.get(id);
+            return !!el && above.has(el);
+          });
+        },
+        { root: container, rootMargin: `${REACH_PX}px 0px ${bottomMargin}px 0px`, threshold: 0 },
+      );
+      const anchors = anchorsById();
+      observed = new Map();
+      for (const id of sectionIdsOrdered) {
+        const el = anchors.get(id);
+        if (!el) continue;
+        observed.set(id, el);
+        observer.observe(el);
+      }
+      if (observed.size === 0) pickActive(() => false);
+    };
+    connect();
+
+    // المُرقِّم قد يستبدل عناصر الأقسام: نعيد الربط فقط إن تغيّر عنصر قسم فعلاً.
+    let recheckTimer = 0;
+    const recheckAnchors = () => {
+      window.clearTimeout(recheckTimer);
+      recheckTimer = window.setTimeout(() => {
+        const anchors = anchorsById();
+        const changed = sectionIdsOrdered.some((id) => (anchors.get(id) ?? null) !== (observed.get(id) ?? null));
+        if (changed || container.clientHeight !== observedHeight) connect();
+      }, 150);
+    };
+    const mutationObserver = new MutationObserver(recheckAnchors);
+    mutationObserver.observe(container, { childList: true, subtree: true });
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(recheckAnchors);
+    resizeObserver?.observe(container);
     return () => {
-      container.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(frame);
+      window.clearTimeout(recheckTimer);
+      mutationObserver.disconnect();
+      resizeObserver?.disconnect();
+      observer?.disconnect();
     };
   }, [loading, sectionIdsOrdered]);
 
@@ -4732,6 +4817,14 @@ export default function MvValuationReportWorkspace({
                 onExport={handleReportExport}
                 hiddenFormats={embeddedSystemReport ? ["docx-template"] : undefined}
               /> : null}
+              {exportedPdf ? (
+                <MvTaqeemApprovePdfButton
+                  projectId={projectId}
+                  pdf={exportedPdf}
+                  draft={draftMode}
+                  className="h-8 shrink-0 gap-1.5 rounded-lg border-emerald-200 px-2.5 text-[10.5px] font-black text-emerald-800 hover:bg-emerald-50"
+                />
+              ) : null}
 
               {canEditReports ? <Button
                 type="button"

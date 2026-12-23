@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "@/components/prefetch-link";
-import { ChevronDown, Folder, FolderKanban, LayoutGrid } from "lucide-react";
+import { ChevronDown, ClipboardCheck, Folder, FolderKanban, LayoutGrid } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useProductPermissions } from "@/hooks/use-product-permissions";
 import { MvTopBar, type MvBreadcrumbSegment } from "./mv-ui";
 import { MV_PROJECTS_TABLE_PATH } from "./mv-home-routes";
 import { isRootSubProjectParent, sortSubProjectsForDisplay } from "./mv-subproject-helpers";
 import type { MvProject, MvProjectReportData, MvSubProject } from "./types";
 import { MV_WORKFLOW_SESSION, readMvWorkflowSessionJson, writeMvWorkflowSessionJson } from "./mv-workflow-session-cache";
+import { peekGatedProjectSummary } from "./mv-project-summary-loader";
 import {
   computeCompletedSimpleReportSteps,
   countAssetValuationProgress,
@@ -18,6 +20,7 @@ import {
 } from "./mv-simple-project-progress";
 import { getSimpleReportSteps, useMvI18n } from "./mv-i18n";
 import { MvProjectFilesDialog } from "./mv-project-files-dialog";
+import { useOpenMvTaqeem } from "./mv-taqeem-modal";
 
 export { hasMeaningfulSimpleReportData };
 export type MvSimpleReportStepId =
@@ -100,6 +103,31 @@ export function mvSimpleReportStepHref(projectId: string, stepId: MvSimpleReport
   if (stepId === "final-report") return `/machine-valuation/${projectId}/workflow/final-report`;
   if (stepId === "report-data") return `/machine-valuation/${projectId}/workflow/report-data`;
   return `/machine-valuation/${projectId}/workflow/report-data`;
+}
+
+/** «الرفع على قيمة»: تُفتح في نافذة فوق الصفحة الحالية، وليست خطوة من خطوات التقرير. */
+function MvTaqeemReadinessButton({ projectId, compact }: { projectId: string; compact: boolean }) {
+  const { t } = useMvI18n();
+  const { can } = useProductPermissions("machine-valuation");
+  const openTaqeem = useOpenMvTaqeem();
+  if (!can("reports.access")) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => openTaqeem(projectId)}
+      title={t("taqeem.buttonTitle")}
+      aria-haspopup="dialog"
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[12px] font-bold shadow-sm transition-all",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 focus-visible:ring-offset-1",
+        "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50",
+        compact ? "h-8" : "h-9",
+      )}
+    >
+      <ClipboardCheck className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden />
+      <span>{t("taqeem.title")}</span>
+    </button>
+  );
 }
 
 /**
@@ -406,6 +434,8 @@ export function MvProjectReportHeader({
   const { t } = useMvI18n();
   const [loadedProject, setLoadedProject] = useState<MvProject | null>(project ?? null);
   const [loadedSubProjects, setLoadedSubProjects] = useState<MvSubProject[]>(subProjects ?? []);
+  /** المشروع الذي جُلب ملخصه في هذا التركيب: لا يُعاد الطلب حين تمرّر الشاشة المشروع بعد تحميله. */
+  const summaryFetchedForRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (project) setLoadedProject(project);
@@ -423,19 +453,25 @@ export function MvProjectReportHeader({
     }>(MV_WORKFLOW_SESSION.projectSummary(projectId));
     if (cached?.project && !project) setLoadedProject(cached.project);
     if (cached?.subProjects && !subProjects) setLoadedSubProjects(cached.subProjects);
+    if (summaryFetchedForRef.current === projectId) return;
 
     let cancelled = false;
     void (async () => {
       try {
-        const response = await fetch(`/api/mv/projects/${projectId}?picAssetMode=summary`, {
-          credentials: "include",
-        });
-        if (!response.ok || cancelled) return;
-        const data = (await response.json()) as {
-          project?: MvProject;
-          subProjects?: MvSubProject[];
-        };
+        // رد بوابة المشروع قبل ثوانٍ (نفس الطلب) بدل طلب ثانٍ
+        let data: { project?: MvProject; subProjects?: MvSubProject[] } | null = peekGatedProjectSummary(projectId);
+        if (!data) {
+          const response = await fetch(`/api/mv/projects/${projectId}?picAssetMode=summary`, {
+            credentials: "include",
+          });
+          if (!response.ok || cancelled) return;
+          data = (await response.json()) as {
+            project?: MvProject;
+            subProjects?: MvSubProject[];
+          };
+        }
         if (cancelled) return;
+        summaryFetchedForRef.current = projectId;
         if (!project) setLoadedProject(data.project ?? null);
         if (!subProjects) setLoadedSubProjects(data.subProjects ?? []);
         if (data.project) {
@@ -565,12 +601,15 @@ export function MvProjectReportHeader({
         className="border-0 bg-transparent"
         breadcrumbs={topBreadcrumbs}
         trailing={
-          <MvProjectFoldersMenu
-            compact={compact}
-            projectId={projectId}
-            projectName={loadedProject?.name ?? null}
-            folders={rootFolders}
-          />
+          <>
+            <MvTaqeemReadinessButton projectId={projectId} compact={compact} />
+            <MvProjectFoldersMenu
+              compact={compact}
+              projectId={projectId}
+              projectName={loadedProject?.name ?? null}
+              folders={rootFolders}
+            />
+          </>
         }
       />
       <MvSimpleReportStepStrip

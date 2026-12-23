@@ -82,6 +82,7 @@ import {
   type PermissionProfile,
 } from "@/components/company-permissions-dashboard";
 import { MvReportPageShell } from "@/components/workspace/workspace-sections/machine-valuation/mv-report-page-shell";
+import { invalidateMvCompanyReportDefaults } from "@/components/workspace/workspace-sections/machine-valuation/mv-company-report-defaults";
 import {
   createDefaultReportDataModel,
   getReportDataModel,
@@ -2782,6 +2783,7 @@ export default function CompanyAdminDashboard({
           body: JSON.stringify(requestPayload),
         },
       );
+      invalidateMvCompanyReportDefaults();
       if (payload.reportDefaults) {
         const normalized = normalizeReportDefaults(payload.reportDefaults);
         setReportDefaults(normalized);

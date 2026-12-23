@@ -13,8 +13,10 @@ import {
   MV_WORKFLOW_SESSION,
   readMvWorkflowSessionJson,
   writeMvWorkflowSessionJson,
+  writeStorageOrForget,
 } from "./mv-workflow-session-cache";
 import type { MvProject, MvSubProject } from "./types";
+import { GATE_HANDOFF_MS, gateHandoff } from "./mv-project-gate-handoff";
 
 export type MvProjectSummaryMode = "report" | "summary";
 
@@ -166,14 +168,9 @@ export function writeProjectSummaryCache(
   if (mode === "report") {
     // وضع التقرير يعيد subProjects: [] عمداً — لا تُسمَّم شاشة صور الأصول / الشجرة المشتركة.
     if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.setItem(
-          REPORT_DATA_SESSION_KEY(projectId),
-          JSON.stringify({ project: payload.project, subProjects: payload.subProjects }),
-        );
-      } catch {
-        /* ignore quota */
-      }
+      writeStorageOrForget(window.sessionStorage, REPORT_DATA_SESSION_KEY(projectId), () =>
+        JSON.stringify({ project: payload.project, subProjects: payload.subProjects }),
+      );
     }
     return;
   }
@@ -189,6 +186,30 @@ export function writeProjectSummaryCache(
     subProjects: payload.subProjects,
     fetchedAt: payload.fetchedAt,
   });
+}
+
+/**
+ * بوابة المشروع تتحقق من الصلاحية بطلب ‎?picAssetMode=summary‎ نفسه الذي تطلبه الشاشة بعدها مباشرة:
+ * تسلّم الرد هنا فلا يتكرر الطلب. صالح ‎10‎ ثوانٍ ولمرة واحدة (‎takeGatedProjectSummary‎)، ويُزرع أيضًا في
+ * ‎project-summary:<id>‎ الذي تقرأ منه شاشات أخرى.
+ */
+
+export function handOffGatedProjectSummary(projectId: string, data: unknown) {
+  if (!isUsablePayload(data, projectId)) return;
+  gateHandoff.set(projectId, { at: Date.now(), data });
+  seedMvApiCache(`project-summary:${projectId}`, data, GATE_HANDOFF_MS, GATE_HANDOFF_MS);
+}
+
+/** مثل ‎takeGatedProjectSummary‎ دون استهلاك الرد: لرأس الصفحة الذي يُركَّب قبل الشاشة. */
+export function peekGatedProjectSummary(projectId: string): { project: MvProject; subProjects?: MvSubProject[] } | null {
+  const row = gateHandoff.get(projectId);
+  return row && Date.now() - row.at < GATE_HANDOFF_MS ? row.data : null;
+}
+
+export function takeGatedProjectSummary(projectId: string): { project: MvProject; subProjects?: MvSubProject[] } | null {
+  const row = gateHandoff.get(projectId);
+  gateHandoff.delete(projectId);
+  return row && Date.now() - row.at < GATE_HANDOFF_MS ? row.data : null;
 }
 
 export function invalidateProjectSummaryCache(projectId?: string) {

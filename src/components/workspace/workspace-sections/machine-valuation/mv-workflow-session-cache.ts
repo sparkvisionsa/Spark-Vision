@@ -25,10 +25,24 @@ export function readMvWorkflowSessionJson<T>(key: string): T | null {
 
 export function writeMvWorkflowSessionJson(key: string, value: unknown): void {
   if (typeof window === "undefined") return;
+  writeStorageOrForget(window.sessionStorage, key, () => JSON.stringify(value));
+}
+
+/**
+ * يكتب في التخزين؛ لو فشلت الكتابة (امتلاء…) يحذف النسخة القديمة بنفس المفتاح
+ * حتى لا تُقرأ لاحقًا على أنها الحالية. يرجّع ‎true‎ عند النجاح.
+ */
+export function writeStorageOrForget(storage: Storage, key: string, raw: string | (() => string)): boolean {
   try {
-    window.sessionStorage.setItem(key, JSON.stringify(value));
+    storage.setItem(key, typeof raw === "function" ? raw() : raw);
+    return true;
   } catch {
-    /* تجاهل امتلاء التخزين */
+    try {
+      storage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+    return false;
   }
 }
 

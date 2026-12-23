@@ -2,6 +2,9 @@
  * Browser state that may contain tenant data must never survive a change of
  * principal. This module has no React dependency so request clients can use it.
  */
+import { clearFinalReportPreviewCache } from "@/components/workspace/workspace-sections/machine-valuation/mv-final-report-preview-cache";
+import { clearGatedProjectSummaries } from "@/components/workspace/workspace-sections/machine-valuation/mv-project-gate-handoff";
+
 const AUTH_SESSION_EPOCH_KEY = "sv:auth:epoch";
 const AUTH_CONTEXT_CHANGED_EVENT = "sv:auth-context-changed";
 
@@ -40,10 +43,20 @@ function clearStorage(storage: Storage, predicate: (key: string) => boolean) {
   }
 }
 
-/** Removes tenant data and invalidates work started by the prior principal. */
-export function resetAuthBoundClientState() {
+/**
+ * Removes tenant data and invalidates work started by the prior principal.
+ * `keepReportPreviews`: only for the first resolution of the signed-in user on page load (no one left),
+ * so saved PDF previews still survive a reload as before. Every exit or change of user clears them.
+ */
+export function resetAuthBoundClientState(options?: { keepReportPreviews?: boolean }) {
   const epoch = nextEpoch();
   if (typeof window === "undefined") return epoch;
+
+  if (!options?.keepReportPreviews) {
+    clearFinalReportPreviewCache();
+    // رد بوابة المشروع المحفوظ لثوانٍ لا يصل لمستخدم آخر (أول تحديد للمستخدم عند فتح الصفحة لا يسبقه أحد)
+    clearGatedProjectSummaries();
+  }
 
   try {
     // Project payloads can have dynamic keys, so clear the session store in full.

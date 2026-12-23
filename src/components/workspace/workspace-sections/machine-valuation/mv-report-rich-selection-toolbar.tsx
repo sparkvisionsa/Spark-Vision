@@ -5,6 +5,7 @@ import { Palette, Type } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
+import { sanitizeReportHtml } from "@/lib/report-html-sanitize";
 
 const PRESET_COLORS = [
   "#0f172a",
@@ -357,10 +358,35 @@ export function ReportRichSelectionToolbar({
   );
 }
 
-function normalizeArabicReportHtml(raw: string) {
+/** يضع المؤشر عند نقطة الإفلات (لإدراج المحتوى المسحوب هناك). */
+function placeCaretAtPoint(x: number, y: number) {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  let range: Range | null = null;
+  if (typeof doc.caretRangeFromPoint === "function") {
+    range = doc.caretRangeFromPoint(x, y);
+  } else if (typeof doc.caretPositionFromPoint === "function") {
+    const position = doc.caretPositionFromPoint(x, y);
+    if (position) {
+      range = document.createRange();
+      range.setStart(position.offsetNode, position.offset);
+      range.collapse(true);
+    }
+  }
+  if (!range) return;
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function normalizeArabicReportHtml(raw: string, options?: { sanitize?: boolean }) {
   if (typeof document === "undefined" || !raw) return raw;
   const template = document.createElement("template");
-  template.innerHTML = raw;
+  // قبل كتابته في المحرر أو لصقه: لا سكربت ولا معالجات أحداث (‎<img onerror>‎).
+  // الكتابة داخل المحرر لا تُنظَّف مع كل ضغطة (بطء في الحقول الطويلة): ما فيه نُظّف عند تحميله أو لصقه،
+  // والخادم ينظّف عند الحفظ.
+  template.innerHTML = options?.sanitize === false ? raw : sanitizeReportHtml(raw);
 
   template.content.querySelectorAll<HTMLElement>("*").forEach((el) => {
     const dir = el.getAttribute("dir")?.toLowerCase();
@@ -411,6 +437,8 @@ export function ReportRichHtmlField({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
+  /** سحب بدأ من داخل الحقل نفسه: نقل نص منظَّف أصلًا، فيُترك للمتصفح. */
+  const draggingInside = useRef(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -446,17 +474,41 @@ export function ReportRichHtmlField({
       }}
       onCompositionEnd={(e) => {
         composing.current = false;
-        onHtmlChange(normalizeArabicReportHtml((e.target as HTMLDivElement).innerHTML));
+        onHtmlChange(normalizeArabicReportHtml((e.target as HTMLDivElement).innerHTML, { sanitize: false }));
       }}
       onInput={(e) => {
         if (composing.current) return;
-        onHtmlChange(normalizeArabicReportHtml((e.target as HTMLDivElement).innerHTML));
+        onHtmlChange(normalizeArabicReportHtml((e.target as HTMLDivElement).innerHTML, { sanitize: false }));
       }}
       onPaste={(e) => {
         e.preventDefault();
         const pastedHtml = e.clipboardData.getData("text/html");
         const pastedText = e.clipboardData.getData("text/plain");
         const next = normalizeArabicReportHtml(pastedHtml || textToHtml(pastedText));
+        document.execCommand("insertHTML", false, next);
+        window.setTimeout(() => {
+          const el = ref.current;
+          if (el) onHtmlChange(normalizeArabicReportHtml(el.innerHTML));
+        }, 0);
+      }}
+      onDragStart={() => {
+        draggingInside.current = true;
+      }}
+      onDragEnd={() => {
+        draggingInside.current = false;
+      }}
+      onDrop={(e) => {
+        if (draggingInside.current) {
+          draggingInside.current = false;
+          return;
+        }
+        // محتوى مسحوب من خارج الحقل: يُنظَّف ويُدرج عند موضع الإفلات، مثل اللصق
+        e.preventDefault();
+        const droppedHtml = e.dataTransfer.getData("text/html");
+        const droppedText = e.dataTransfer.getData("text/plain");
+        if (!droppedHtml && !droppedText) return;
+        placeCaretAtPoint(e.clientX, e.clientY);
+        const next = normalizeArabicReportHtml(droppedHtml || textToHtml(droppedText));
         document.execCommand("insertHTML", false, next);
         window.setTimeout(() => {
           const el = ref.current;

@@ -123,7 +123,14 @@ async function request(job: UploadJob, url: string, init: RequestInit) {
 function invalidate(projectId: string) {
   window.dispatchEvent(new CustomEvent("sv:resource-changed", { detail: { resource: "mv", projectId, at: new Date().toISOString() } }));
 }
+/** ما رُفع فعلًا من المهمة: مجلدات أُنشئت، وعناصر اكتملت، وصفحات مرفقات حُفظت على الخادم. */
+function uploadProgress(job: UploadJob) {
+  let count = job.folders.filter(folder => folder.id).length;
+  for (const item of job.items) count += (item.done ? 1 : 0) + (item.pages?.filter(page => page.saved).length ?? 0);
+  return count;
+}
 async function processJob(job: UploadJob) {
+  const progressBefore = uploadProgress(job);
   job.state = "uploading";
   job.error = undefined;
   await save(job);
@@ -212,10 +219,16 @@ async function processJob(job: UploadJob) {
   } catch (error) {
     const status = error instanceof UploadHttpError ? error.status :
       error instanceof Error && ["InvalidPDFException", "PasswordException"].includes(error.name) ? 400 : 0;
-    const retryable = !status || status === 408 || status === 409 || status === 429 || status >= 500;
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    // خطأ شبكة (status 0): «فشل» بعد ‎5‎ محاولات متتالية بلا أي تقدّم. انقطاع النت لا يُحسب محاولة،
+    // ومحاولة رفعت عنصرًا واحدًا على الأقل تبدأ العدّ من جديد. زر إعادة المحاولة يبدأ العدّ من جديد أيضًا.
+    job.attempts = uploadProgress(job) > progressBefore ? 0
+      : (job.attempts ?? 0) + (offline && !status ? 0 : 1);
+    const retryable = !status
+      ? offline || job.attempts < 5
+      : status === 408 || status === 409 || status === 429 || status >= 500;
     job.state = retryable ? "waiting" : "error";
     job.error = error instanceof Error ? error.message : String(error);
-    job.attempts = (job.attempts ?? 0) + 1;
     job.retryAt = Date.now() + Math.min(60_000, 2000 * 2 ** Math.min(job.attempts, 5));
   }
   await save(job);
@@ -229,9 +242,12 @@ async function drain() {
     await processJob(job);
   }
 }
+const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 function kick() {
   if (running || !owner) return;
   if (timer) clearTimeout(timer);
+  // بلا اتصال: لا محاولات مجدولة ولا قراءة/كتابة في ‎IndexedDB‎؛ حدث ‎online‎ يستأنف الرفع.
+  if (isOffline()) return;
   running = true;
   // Web Locks prevent two tabs from resuming the same outbox concurrently.
   const run = navigator.locks
@@ -239,7 +255,7 @@ function kick() {
     : drain();
   void run.catch(() => undefined).finally(() => {
     running = false;
-    if (owner && snapshot.some(job => ["queued", "uploading", "waiting"].includes(job.state))) timer = setTimeout(kick, 3000);
+    if (owner && !isOffline() && snapshot.some(job => ["queued", "uploading", "waiting"].includes(job.state))) timer = setTimeout(kick, 3000);
   });
 }
 export function setUploadAccount(nextOwner: string) {

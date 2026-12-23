@@ -2,6 +2,8 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { Agent, fetch as undiciFetch } from "undici";
 import { mvBackendOriginForProxy } from "@/lib/mv-backend-origin";
+import { trustedForwardedFor } from "@/lib/mv-forwarded-for";
+import { foreignOriginResponse } from "@/lib/mv-origin-guard";
 
 /**
  * ‎fetch‎ المدمج في Node (عبر undici داخلياً) له مهلة افتراضية لرؤوس/جسم الاستجابة تُقارب
@@ -25,6 +27,8 @@ const FORWARD_HEADERS = [
   "range",
   "x-csrf-token",
   "x-request-id", "x-sv-client-id",
+  "idempotency-key",
+  "user-agent",
 ] as const;
 
 /**
@@ -32,6 +36,8 @@ const FORWARD_HEADERS = [
  * يُستعمل من ‎`[...path]‎` ومن مسارات ‎`projects/[pid]/inspectorFiles/...`‎ الصريحة.
  */
 export async function proxyMvPathToNest(request: NextRequest, pathSegments: string[]) {
+  const forbidden = foreignOriginResponse(request);
+  if (forbidden) return forbidden;
   const joined = pathSegments.map((s) => encodeURIComponent(s)).join("/");
   const url = new URL(request.url);
   const target = `${mvBackendOriginForProxy()}/api/mv/${joined}${url.search}`;
@@ -41,6 +47,9 @@ export async function proxyMvPathToNest(request: NextRequest, pathSegments: stri
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // ‎X-Forwarded-For‎ من العميل قابل للتزوير: لا يُمرَّر إلا خلف بروكسي موثوق، وآخر قيمة فقط (التي أضافها البروكسي).
+  const trustedClientIp = trustedForwardedFor(request.headers.get("x-forwarded-for"));
+  if (trustedClientIp) headers.set("x-forwarded-for", trustedClientIp);
 
   const method = request.method.toUpperCase();
   const init: RequestInit & { duplex?: "half"; dispatcher?: Agent } = {

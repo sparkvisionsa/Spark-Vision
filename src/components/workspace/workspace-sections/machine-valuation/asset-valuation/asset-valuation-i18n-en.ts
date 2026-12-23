@@ -42,6 +42,8 @@ export const AV_EN_RUNS: Readonly<Record<string, string>> = {
   "جارٍ تجهيز صورة اللوحة": "Preparing the nameplate photo",
   "تعذّرت قراءة اللوحة": "Couldn't read the nameplate",
   "حاول مرة أخرى بعد قليل": "Try again in a moment",
+  "تعذّر الاتصال بالخادم. حاول مرة أخرى بعد قليل.": "Couldn't reach the server. Try again in a moment.",
+  "انتهت مهلة الطلب. حاول مرة أخرى.": "The request timed out. Try again.",
   "قُرئت آليًا": "Read automatically",
   "قُرئت بالذكاء الاصطناعي": "Read with AI",
   "بيانات أخرى في اللوحة": "Other data on the plate",
@@ -841,4 +843,11 @@ export const AV_EN_RUNS: Readonly<Record<string, string>> = {
   "، ثم ارجع هنا لتقييمها": ", then come back here to value them",
   "الانتقال إلى الأصول": "Go to assets",
   "تعذّر تشغيل صفحة التقييم": "Couldn't start the valuation page",
+  // تحذيرات الحساب على الأصل وحالة «مكتمل» بلا قيمة نهائية (cost_warn_patch / final_value_patch)
+  "العمر الافتراضي غير مُدخل": "Useful life not entered",
+  "سنة الصنع بعد سنة التقييم": "Manufacture year is after the valuation year",
+  "اعتُبر العمر": "age taken as",
+  "القيمة المحسوبة سالبة": "Calculated value is negative",
+  "اعتُبرت": "taken as",
+  "لا توجد قيمة نهائية لهذا الأصل": "This asset has no final value yet",
 };

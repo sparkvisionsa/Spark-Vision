@@ -1,3 +1,4 @@
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
 import {
   clientDocumentsStorageKey,
   emptyClientDocumentsStore,
@@ -35,16 +36,8 @@ export function writeSceCertificateStore(projectId: string, store: MvSceCertific
   };
   const raw = JSON.stringify(value);
   const key = certificateStorageKey(projectId);
-  try {
-    window.localStorage.setItem(key, raw);
-    window.sessionStorage.setItem(key, raw);
-    return true;
-  } catch {
-    try {
-      window.sessionStorage.setItem(key, raw);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  // كتابة فاشلة تحذف النسخة القديمة بنفس المفتاح: لا نعتمد على نسخة قديمة بعدها
+  const persisted = writeStorageOrForget(window.localStorage, key, raw);
+  const session = writeStorageOrForget(window.sessionStorage, key, raw);
+  return persisted || session;
 }

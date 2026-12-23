@@ -53,7 +53,7 @@ const mediaOf=o=>{const m=o&&o.valuation&&o.valuation.media;return{main:m&&typeo
 // الحقول المشتركة مع تبويب الأصول تُقرأ من وثيقة الأصل؛ بقية بيانات التقييم من ‎valuation.x‎
 function fromHost(o){const b=o.valuation&&o.valuation.x&&typeof o.valuation.x==="object"?structuredClone(o.valuation.x):{};
   const x=Object.assign(blank(),b);x.specs=Object.assign({},b.specs||{});x.val=Object.assign({price:"",count:"",factor:""},b.val||{});
-  x.desc=o.desc||"";x.notes=o.notes||"";const q=num(o.qty);x.qty=q==null?(num(b.qty)??1):Math.max(0,Math.round(q));
+  x.desc=o.desc||"";x.notes=o.notes||"";const q=num(o.qty);x.qty=q==null?(num(b.qty)??1):Math.max(0,Math.round(q*1000)/1000);
   x.cond=CONDS_IDX(o.cond);
   [["maker","brand"],["model","model"],["year","year"],["odo","km"]].forEach(([k,h])=>{const v=o[h];x.specs[k]=v==null?"":String(v)});
   if(x.specs.year)x.specs.year=yClean(x.specs.year);
@@ -68,11 +68,11 @@ function toHost(x,a){const sp=x.specs||{},c=x.cond!=null&&CONDS[x.cond]?CONDS[x.
   const m=a&&a.media?{main:a.media.main||null,plate:a.media.plate||null,ocr:a.media.ocr||null}:undefined;
   return{writtenDescription:x.desc||"",condition:c,quantity:x.qty??null,notes:x.notes||"",brand:t(sp.maker),model:t(sp.model),manufactureYear:t(sp.year),kilometersDriven:t(sp.odo),valuation:{v:1,x:b,media:m}}}
 function pushSave(a,prev,nx){const P=toHost(prev,a),N=toHost(nx,a),body={};Object.keys(N).forEach(k=>{if(k==="valuation"||JSON.stringify(P[k])!==JSON.stringify(N[k]))body[k]=N[k]});
-  return HOST.saveAsset(a.id,body).then(()=>{writeLocal()}).catch(err=>{if(__dead)return;if(!a.draft||!isDirty(a))a.draft=nx;a.saved=prev;
-    toast(__L("تعذّر حفظ ")+a.name+errMsg(err));renderList();if(A[cur]===a)renderData()})}
+  return __avSave(a,body).then(()=>{writeLocal();return true}).catch(err=>{if(__dead)return false;if(!a.draft||!isDirty(a))a.draft=nx;a.saved=prev;
+    toast(__L("تعذّر حفظ ")+a.name+errMsg(err));renderList();if(A[cur]===a)renderData();return false})}
 // إعدادات صور الأصل (الرئيسية، اللوحة، نتيجة قراءة اللوحة) تُحفظ فورًا مع آخر نسخة محفوظة من التقييم
 function saveMedia(a){if(!a.id)return Promise.resolve();a.mediaPending=(a.mediaPending||0)+1;
-  return HOST.saveAsset(a.id,{valuation:toHost(a.saved,a).valuation}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ إعدادات صور ")+a.name+errMsg(err))})
+  return __avSave(a,{valuation:toHost(a.saved,a).valuation}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ إعدادات صور ")+a.name+errMsg(err))})
     .finally(()=>{a.mediaPending--;if(!__dead&&!a.mediaPending&&A[cur]===a&&a.ocr==="loading")runOcr()})}
 // تحديد صور التقرير يتزامن مع تبويب الأصول (نفس الحقل includeInReport)
 function selDiff(a){const ch=[];(a.keys||[]).forEach((k,i)=>{const w=a.sel.has(i);if(w!==a.serverSel.has(k))ch.push({key:k,include:w})});return ch}
@@ -99,8 +99,10 @@ function loadDetail(a,force){if(!a||!a.id||(!force&&(a.loaded||a.detailReq)))ret
     if(A[cur]===a){stopAudio();clipIdx=0;pos=0;img=Math.min(img,Math.max(0,a.n-1));renderPhotos();renderData();if(!$("lb").hidden){lbI=Math.min(lbI,Math.max(0,a.n-1));if(a.n)lbRender();else closeLb()}}
     renderList()
   }).catch(err=>{a.detailReq=false;if(!__dead&&A[cur]===a)toast(__L("تعذّر تحميل صور الأصل")+errMsg(err))})}
-function initHostAsset(a,o){a.id=o.id;a.media=mediaOf(o);a.keys=[];a.photos=null;a.serverSel=new Set();a.loaded=false;a.sel=new Set([...Array(Math.min(o.n|0,o.sel|0)).keys()]);a.saved=fromHost(o);return a}
+/* valuation_merge_patch v3: الحفظ يرسل آخر نسخة معروفة ليحفظ الخادم الفرق فقط، بطابور وعدّاد حفظ لكل أصل */function __avSave(a,body){a.saving=(a.saving||0)+1;const done=()=>{a.saving=Math.max(0,(a.saving||0)-1)};if(!body||!body.valuation){let q;try{q=Promise.resolve(HOST.saveAsset(a.id,body))}catch(e){q=Promise.reject(e)}q.then(done,done);return q}const sent=structuredClone(body.valuation),out=Object.assign({},body,{valuation:sent});const run=()=>{const req=a.vbase?Object.assign({},out,{valuationBase:a.vbase}):out;return HOST.saveAsset(a.id,req).then(r=>{a.vbase=sent;return r})};const p=(a.saveQ||Promise.resolve()).then(run,run);a.saveQ=p.catch(()=>{});p.then(done,done);return p}
+function initHostAsset(a,o){a.id=o.id;a.media=mediaOf(o);a.keys=[];a.photos=null;a.serverSel=new Set();a.loaded=false;a.sel=new Set([...Array(Math.min(o.n|0,o.sel|0)).keys()]);a.saved=fromHost(o);a.vbase=o.valuation&&typeof o.valuation==="object"?structuredClone(o.valuation):null;return a}
 function addHostAsset(o){const a=initHostAsset(mk(o.name,o.n|0,null,-1,null,o.city),o);a.loaded=!(o.n>0);A.push(a);return a}
+/* remote_merge_patch v2: تحديث زميل يُدمج في الصفحة دون هدمها، ولا يُدمج وفيه حفظ لم ينتهِ */function __avApplyRemote(list,folders,changed){if(__dead||!Array.isArray(list)||!list.length)return false;if(A.some(a=>isDirty(a)||a.selT||a.detailReq||(a.saving|0)>0||(a.mediaPending|0)>0))return false;const ch=changed instanceof Set?changed:new Set(changed||[]),curId=A[cur]&&A[cur].id,byId=new Map(A.map(a=>[a.id,a]));let curTouched=false;const fix=x=>{if(!x)return;if(x.specs){const v=String(x.specs.atype||"").trim(),T=atl(typeOf(x));if(v&&!T.includes(v))T.push(v)}if(x.val&&x.val.cScrap===undefined&&String(x.val.res??"").trim()!=="")x.val.cScrap=true;if(!x.specs)return;Object.keys(x.specs).forEach(k=>{if(/^\s*\[[^\]]*\]\s*$/.test(String(x.specs[k]||"")))x.specs[k]=""});if(x.specs.year!=null)x.specs.year=yClean(x.specs.year);if(CST&&x.val&&x.val.method==="cost")cstApply(x)};const next=list.map(o=>{const b=initHostAsset(mk(o.name,o.n|0,null,-1,null,o.city),o);fix(b.saved);const a=byId.get(o.id);if(!a)return b;const mediaNew=ch.has(o.id)||JSON.stringify(b.media)!==JSON.stringify(a.media);if(a.loaded&&!mediaNew){const ct=Object.assign({},b.saved.clipTexts||{});(b.saved.clips||[]).forEach(c=>{if(c.key)ct[c.key]=c.text||""});b.saved.clips=(a.saved.clips||[]).map(c=>c.key?Object.assign({},c,{text:ct[c.key]||""}):Object.assign({},c))}a.vbase=b.vbase;if(a.name===b.name&&a.city===b.city&&!mediaNew&&dirtySig(a.saved)===dirtySig(b.saved))return a;if(a.id===curId)curTouched=true;a.name=b.name;a.city=b.city;a.saved=b.saved;a.draft=null;if(mediaNew||!a.loaded){a.media=b.media;a.keys=b.keys;a.photos=null;a.names=undefined;a.n=b.n;a.serverSel=b.serverSel;a.sel=b.sel;a.loaded=false;a.main=0;a.cap=0;a.plate=-1;a.ocr=null;a.ocrFor=undefined}return a});A.splice(0,A.length,...next);if(Array.isArray(folders))CITIES.splice(0,CITIES.length,...folders);if(!CITIES.length)A.forEach(a=>{if(!CITIES.includes(a.city))CITIES.push(a.city)});if(cityF!=="all"&&!CITIES.includes(cityF))cityF="all";mInferAll();const ni=curId?A.findIndex(a=>a.id===curId):-1;if(ni<0){select(Math.max(0,A.findIndex(inScope)));return true}cur=ni;renderList();if(curTouched){renderPhotos();renderData()}if(!A[cur].loaded)loadDetail(A[cur]);return true}HOST.applyRemote=__avApplyRemote;
 function restore(){const s=HOST.settings&&HOST.settings.v===1?HOST.settings:null;let L={};try{L=JSON.parse(localStorage.getItem(DK)||"{}")||{}}catch(e){}
   if(s){
   if(s.XH&&typeof s.XH==="object")XCOL.forEach(([k])=>{if(s.XH[k])XH[k]=true});
@@ -150,7 +152,7 @@ function renderList(){
       if(q&&!uxFind(a,q))return;
       if(filter==="done"&&p<100)return;if(filter==="todo"&&p===100)return;
       const li=document.createElement("li");
-      li.innerHTML=`<button class="asset" data-i="${i}" aria-current="${i===cur}"><span><span class="nm"><span class="sn">${String(k+1).padStart(2,"0")}</span><span class="nt"></span></span><span class="ct">${a.sel.size}/${a.n}${cityF==="all"?' · <span class="cf"></span>':''}${isDirty(a)?__L(' · <span class="dirty">غير محفوظ</span>'):''}${(a.draft||a.saved).val&&(a.draft||a.saved).val.done?__L(' · <span class="vd-ok">التقييم مكتمل</span>'):''}</span></span><span class="ring ${p===100?'full':''}" style="--p:${p}" aria-label="${__L("اكتمال")} ${p}%"></span></button>`;
+      li.innerHTML=`<button class="asset" data-i="${i}" aria-current="${i===cur}"><span><span class="nm"><span class="sn">${String(k+1).padStart(2,"0")}</span><span class="nt"></span></span><span class="ct">${a.sel.size}/${a.n}${cityF==="all"?' · <span class="cf"></span>':''}${isDirty(a)?__L(' · <span class="dirty">غير محفوظ</span>'):''}${__avComplete(a.draft||a.saved)?__L(' · <span class="vd-ok">التقييم مكتمل</span>'):''}</span></span><span class="ring ${p===100?'full':''}" style="--p:${p}" aria-label="${__L("اكتمال")} ${p}%"></span></button>`;
       li.querySelector(".nt").textContent=a.name;
       const cf=li.querySelector(".cf");if(cf)cf.textContent=a.city;
       li.firstChild.onclick=()=>select(i);
@@ -262,23 +264,27 @@ function renderData(){
 }
 function touch(){cstSync();renderData();renderList()}
 // Valuation tab
-const num=v=>{const n=parseFloat(String(v??"").replace(/[,٬\s]/g,"").replace(/[٠-٩]/g,d=>__L("٠١٢٣٤٥٦٧٨٩").indexOf(d)));return isFinite(n)?n:null};
+/* localized_number_patch: الأرقام العربية والفارسية و«٫» + الكمية حتى 3 منازل عشرية */const num=v=>{if(typeof HOST.parseNumber==="function")return HOST.parseNumber(v);const n=parseFloat(String(v??"").replace(/[,٬\s]/g,"").replace(/[٠-٩]/g,d=>__L("٠١٢٣٤٥٦٧٨٩").indexOf(d)));return isFinite(n)?n:null};
+function __avQty(v){const n=num(v);return n==null?0:Math.max(0,Math.round(n*1000)/1000)}
 const money=n=>n==null?"—":n.toLocaleString("en-US",{maximumFractionDigits:2})+__L(" ريال");
 const pct=v=>{const n=num(v);return n==null?null:Math.max(0,Math.min(100,n))};
 function mktOf(x){const v=x.val||{};const p=num(v.price);if(p==null)return null;const c=num(v.count)??x.qty??1;const f=v.useF?pct(v.factor):null;return p*c*(f==null?1:1-f/100)}
+/* valuation_year_patch: سنة التقييم الافتراضية = سنة تاريخ التقييم */function __avVy(){const y=Number(HOST.valuationYear);return Number.isInteger(y)&&y>1800&&y<2200?y:new Date().getFullYear()}
 function costParts(x){const v=x.val||{},r=num(v.rcn);if(r==null)return null;const c=num(v.count)??x.qty??1,O=v.ov||{},A={};
   const ov_=k=>{if(["base","dc","ar"].includes(k))return null;const n=num(O[k]);return n==null?null:n};const pick=(k,a)=>{A[k]=a;const o=ov_(k);return o==null?a:o};
-  const yr=num((x.specs||{}).year),life=num(v.life),vy=num(v.vyear)??new Date().getFullYear();const age=pick("age",yr!=null&&yr>1800?Math.abs(vy-yr):num(v.age));
+  const yr=num((x.specs||{}).year),life=num(v.life),vy=num(v.vyear)??__avVy();const fut=yr!=null&&yr>1800&&yr>vy;const age=pick("age",yr!=null&&yr>1800?Math.max(0,vy-yr):num(v.age));
   const auto=age!=null&&life>0?Math.min(1,age/life)*100:null,ov=pct(v.phys),phys=ov??auto??0,res=pct(v.res)??0;
   const S=v.cScrap?pick("S",r*res/100):0,base=pick("base",r-S),dep=pick("dep",base*phys/100),dc=pick("dc",base-dep);let u=dc;
   const fn=v.cFunc?pct(v.func)??0:0,afterF=v.cFunc?pick("afterF",u*(1-fn/100)):null;if(v.cFunc)u=afterF;
   const ec=v.cEcon?pct(v.econ)??0:0,afterE=v.cEcon?pick("afterE",u*(1-ec/100)):null;if(v.cEcon)u=afterE;
   const ar=v.cScrap?pick("ar",u+S):u;u=ar;
   const disf=v.cDis?pct(v.disf):null;A.dis=disf!=null?u*disf/100:null;const dis=v.cDis?num(v.dis)??A.dis??0:0,afterD=v.cDis?pick("afterD",u-dis):null;if(v.cDis)u=afterD;
-  return{r,c,age,life,auto,ov,phys,res,S,base,dep,dc,ar,fn,afterF,ec,afterE,disf,dis,afterD,unit:u,total:u*c,A}}
+  const neg=u<0;if(neg)u=0;return{r,c,age,life,auto,ov,phys,res,S,base,dep,dc,ar,fn,afterF,ec,afterE,disf,dis,afterD,unit:u,total:u*c,A,neg,future:fut&&ov_("age")==null}}
 const costOf=x=>{const p=costParts(x);if(!p)return null;const f=(x.val||{}).useF?pct(x.val.factor):null;return p.total*(1-(f||0)/100)};
 const methodOf=x=>(x.val&&x.val.method)==="cost"?"cost":"market";
 function valOf(x){return methodOf(x)==="cost"?costOf(x):mktOf(x)}
+/* final_value_patch: القيمة النهائية للأصل من HOST.assetFinalValue */function __avFinal(x){if(!x||!mChosen(x))return null;const o=opinionFor(x,methodOf(x));if(o==null)return null;const rn=(x.val||{}).rnd!==false,q=num(x.qty)??1;if(typeof HOST.assetFinalValue==="function"){const r=HOST.assetFinalValue({opinion:o,quantity:q,removeDecimals:rn});return r?r.total:null}const u=rn?Math.trunc(o+1e-9):Math.round(o*100)/100;return Math.round(u*q*100)/100}
+function __avComplete(x){return !!(x&&x.val&&x.val.done)&&__avFinal(x)!=null}
 let vTab="market";try{vTab=localStorage.getItem("assetReview.vTab")==="cost"?"cost":"market"}catch(e){}
 const r2=n=>Math.round(n*100)/100;
 function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",factor:""};if(mChosen(x))vTab=x.val.method;
@@ -287,7 +293,7 @@ function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",fac
   $("vCount").placeholder=String(x.qty??1);
   const res=mktOf(x);$("vRes").textContent=money(res);
   renderCost(x);renderMC();updOpinion(x);
-  {const dn=!!(x.val&&x.val.done),b=$("vDone");b.setAttribute("aria-pressed",dn);b.classList.toggle("on",dn);b.innerHTML=dn?__L("✓ التقييم مكتمل"):__L("○ التقييم غير مكتمل");b.title=dn?__L("اضغط لإرجاعه غير مكتمل"):__L("اضغط لتحديده مكتملًا")}
+  {const dn=__avComplete(x),b=$("vDone");b.setAttribute("aria-pressed",dn);b.classList.toggle("on",dn);b.innerHTML=dn?__L("✓ التقييم مكتمل"):__L("○ التقييم غير مكتمل");b.title=dn?__L("اضغط لإرجاعه غير مكتمل"):__L("اضغط لتحديده مكتملًا")}
   $("tMkt").setAttribute("aria-selected",vTab==="market");$("tCst").setAttribute("aria-selected",vTab==="cost");paneSync(x);
   const p=num(x.val.price),c=num(x.val.count)??x.qty??1,f=x.val.useF?num(x.val.factor):null;
   $("vUseF").checked=!!x.val.useF;$("vFactorCell").hidden=!x.val.useF;$("vMktGrid").classList.toggle("f3",!!x.val.useF);
@@ -333,8 +339,10 @@ const adoptedRow=x=>{const v=x.val||{};return v.adoptId?(v.comps||[]).find(r=>r.
 function valOpinion(x){return opinionFor(x,methodOf(x))}
 function mcSync(x){const ar=adoptedRow(x);if(ar){const a=cadj(ar,colsOf(x));if(a!=null&&x.val.price!==String(r2(a)))x.val.price=String(r2(a))}updOpinion(x)}
 function opinionBase(x,m){const v=x.val||{};if(m==="cost"){const p=costParts(x);return p?p.unit:null}const ar=adoptedRow(x);return ar?cadj(ar,colsOf(x)):null}
-function opinionFor(x,m){const b=opinionBase(x,m);if(b==null)return null;const v=x.val||{},f=v.useF?pct(v.factor):null;return b*(1-(f||0)/100)}
-function updOpinion(x){x=x||d();const v=x.val||{},m=vTab,nom=!mChosen(x);
+/* cost_warn_patch: عمر 0 لسنة صنع لاحقة، والقيمة السالبة 0، مع تحذير على الأصل */function opinionFor(x,m){const b=opinionBase(x,m);if(b==null)return null;const v=x.val||{},f=v.useF?pct(v.factor):null;return Math.max(0,b*(1-(f||0)/100))}
+function __avWarns(x,m){const v=x.val||{},W=[],NEG=__L("القيمة المحسوبة سالبة")+": "+__L("اعتُبرت")+" 0";if(m==="cost"){const p=costParts(x);if(p){if(num(v.life)==null)W.push(__L("العمر الافتراضي غير مُدخل"));if(p.future)W.push(__L("سنة الصنع بعد سنة التقييم")+": "+__L("اعتُبر العمر")+" 0");if(p.neg)W.push(NEG)}}else{const b=opinionBase(x,"market");if(b!=null&&b<0)W.push(NEG)}return W}
+function __avWarnShow(x,m){const sp=$("specs");if(!sp)return;let w=$("avWarn");if(!w){w=document.createElement("div");w.id="avWarn";w.className="cst-hid";w.setAttribute("role","status");sp.insertAdjacentElement("afterend",w)}const W=__avWarns(x,m);w.style.display=W.length?"":"none";w.innerHTML=W.map(s=>`<span class="dirty">⚠ ${esc(s)}</span>`).join(" · ")}
+function updOpinion(x){x=x||d();const v=x.val||{},m=vTab,nom=!mChosen(x);__avWarnShow(x,m);
   {const sb=$("specs");if(sb)sb.classList.toggle("usef",!!v.useF);const cb=$("spUseF");if(cb)cb.checked=!!v.useF;const fi=$("spF");if(fi){if(SR.activeElement!==fi)fi.value=v.factor??"";const fn=num(fi.value);fi.closest("td").classList.toggle("neg",fn!=null&&fn>0)}
    const rn=v.rnd!==false;sb&&sb.classList.toggle("rnd",rn);const rc=$("spRnd");if(rc)rc.checked=rn;
    {const tt=$("spTot");if(tt){const o=nom?null:opinionFor(x,m),q=num(x.qty)??1;if(o==null){tt.textContent="—";tt.classList.add("muted")}else{const u=rn?Math.trunc(o+1e-9):Math.round(o*100)/100,t=Math.round(u*q*100)/100;tt.textContent=rn?fmtN(t):t.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});tt.classList.remove("muted");tt.closest("td").title=`${fmtN(u)} × ${q}`}}}
@@ -482,7 +490,7 @@ function ccCell(c){switch(c.t){
   case"cond":return `<td class="sp-cond"><button type="button" class="cc-cell" id="ccCond" aria-haspopup="true" aria-label="${__L("الحالة: اختر من القائمة")}"><span id="ccCondT"></span>${CH2}</button></td>`;
   case"in":return `<td><input data-ck="${c.k}" inputmode="decimal" dir="ltr" placeholder="${c.k==="life"?__L("سنة"):"0"}" aria-label="${esc(c.label)}"></td>`;
   case"year":return `<td><input data-cy="1" inputmode="numeric" dir="ltr" maxlength="4" placeholder="—" aria-label="${esc(c.label)}"></td>`;
-  case"vyear":return `<td><input data-cvy="1" inputmode="numeric" dir="ltr" maxlength="4" placeholder="${new Date().getFullYear()}" aria-label="${esc(c.label)}"></td>`;
+  case"vyear":return `<td><input data-cvy="1" inputmode="numeric" dir="ltr" maxlength="4" placeholder="${__avVy()}" aria-label="${esc(c.label)}"></td>`;
   case"pin":return `<td class="cpin${c.k==="phys"?" cphys":""}"><span class="kc"><input data-ck="${c.k}" inputmode="decimal" dir="ltr" placeholder="0" aria-label="${esc(c.label)}"><i>%</i></span></td>`;
   case"calc":if(CC_RO.includes(c.k))return `<td class="ccalc ro" data-cf="${c.k}" title="${__L("محسوبة آليًا")}"><b>—</b></td>`;return `<td class="ccalc" data-cf="${c.k}"><input data-co="${c.k}" inputmode="decimal" dir="ltr" placeholder="—" aria-label="${esc(c.label)}"></td>`;
   case"liq":return `<td class="cpin"><span class="kc"><input data-ck="factor" inputmode="decimal" dir="ltr" placeholder="0" aria-label="${esc(c.label)}"><i>%</i></span></td>`;
@@ -501,7 +509,7 @@ function renderCostT(x){const box=$("cstBox");if(!box)return;const v=x.val||(x.v
   box.querySelectorAll("input[data-ck]").forEach(el=>{if(el!==ae)el.value=v[el.dataset.ck]??""});
   const ph=box.querySelector('input[data-ck="phys"]');if(ph){const has=String(v.phys??"").trim()!=="";if(ph!==ae)ph.value=has?v.phys:(p&&p.auto!=null?String(r2(p.auto)):"");ph.placeholder="0";const td=ph.closest("td");td.classList.toggle("auto",!has&&p&&p.auto!=null);td.classList.toggle("ovr",has);td.title=has?(p&&p.auto!=null?`${__L("مُعدّل يدويًا · المحسوب")} ${r2(p.auto)}${__L("٪ · امسح الخانة للرجوع للمحسوب")}`:__L("مُدخل يدويًا")):__L("محسوب: الفرق بين سنة التقييم وسنة الصنع ÷ العمر الافتراضي · يمكنك تعديله")}
   {const di=box.querySelector('input[data-ck="dis"]');if(di){const has=String(v.dis??"").trim()!=="",au=p&&p.A?p.A.dis:null;if(di!==ae)di.value=has?v.dis:(au!=null?String(r2(au)):"");const td=di.closest("td");td.classList.toggle("auto",!has&&au!=null);td.classList.toggle("ovr",has&&au!=null);td.title=au!=null?(has?`${__L("مُعدّلة يدويًا · المحسوبة")} ${fmtN(r2(au))} ${__L("· نقرتان على العنوان للإرجاع")}`:__L("محسوبة: القيمة قبل الفك × معامل الفك · يمكنك تعديلها")):""}}
-  const vyi=box.querySelector("input[data-cvy]");if(vyi&&vyi!==ae)vyi.value=v.vyear||String(new Date().getFullYear());
+  const vyi=box.querySelector("input[data-cvy]");if(vyi&&vyi!==ae)vyi.value=v.vyear||String(__avVy());
   const yi=box.querySelector("input[data-cy]");if(yi&&yi!==ae)yi.value=(x.specs||{}).year||"";
   box.querySelectorAll("input[data-cu]").forEach(el=>{if(el!==ae)el.value=((v.cx||{})[el.dataset.cu])??""});
   const O=v.ov||{},o0=opinionFor(x,"cost");
@@ -566,13 +574,13 @@ function renderCost(x){const v=x.val;renderCostT(x);
 SR.querySelectorAll("#vCst input[data-k]").forEach(el=>{el.oninput=()=>{d().val[el.dataset.k]=el.value;if(el.dataset.k==="count"&&SR.activeElement!==$("vCount"))$("vCount").value=el.value;renderVal()};el.onchange=touch});
 SR.querySelectorAll(".vtabs [data-vt]").forEach(b=>b.onclick=()=>setMethod(b.dataset.vt));
 SR.querySelector(".vtabs").addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();setMethod(vTab==="market"?"cost":"market");$(vTab==="market"?"tMkt":"tCst").focus()});
-function renderValSum(){const sum=l=>l.reduce((s,a)=>s+(valOf(stOf(a))||0),0),vc=l=>l.filter(a=>valOf(stOf(a))!=null).length;
+function renderValSum(){const sum=l=>l.reduce((s,a)=>s+(__avFinal(stOf(a))||0),0),vc=l=>l.filter(a=>__avFinal(stOf(a))!=null).length;
   const f=A[cur].city,fl=A.filter(a=>a.city===f);
   const fv=vc(fl),av=vc(A);
   $("tFolderL").textContent=__L("المجلد: ")+f;$("tFolder").textContent=money(sum(fl));$("tFolderN").textContent=`${fv} ${__L("من")} ${fl.length} ${__L("أصل مقيّم")}`;$("tFolderB").style.width=(fl.length?fv/fl.length*100:0)+"%";
   $("tAll").textContent=money(sum(A));$("tAllN").textContent=`${av} ${__L("من")} ${A.length} ${__L("أصل مقيّم")}`;$("tAllB").style.width=(A.length?av/A.length*100:0)+"%";
   let q=0;
-  $("vRows").innerHTML=fl.map(a=>{const i=A.indexOf(a),x=stOf(a),v=valOf(x),c=num((x.val||{}).count)??x.qty??1;q+=c;
+  $("vRows").innerHTML=fl.map(a=>{const i=A.indexOf(a),x=stOf(a),v=__avFinal(x),c=num(x.qty)??1;q+=c;
     const m=methodOf(x);return `<tr data-vi="${i}" aria-current="${i===cur}"><td><button type="button" data-vi="${i}">${esc(a.name)}</button></td><td>${c}</td><td><span class="mtag ${m}">${m==="cost"?__L("تكلفة"):__L("سوق")}</span></td><td class="r ${v==null?"muted":""}">${fmtN(v)}</td></tr>`}).join("");
   $("vSumQ").textContent=q;$("vSum").textContent=fmtN(sum(fl))}
 $("pVal").addEventListener("click",e=>{const b=e.target.closest("[data-vi]");if(b&&+b.dataset.vi!==cur)select(+b.dataset.vi)});
@@ -649,7 +657,7 @@ function mInferAll(){
 function cstSync(){const a=A[cur],x=a&&a.draft;if(!x||!x.val||x.val.method!=="cost")return;const now=cstOf(x.val);
   if(CST&&CSTK.every(k=>CST[k]===now[k]))return;const first=!CST;CST=now;persist();if(first)return;let n=0;
   A.forEach(b=>{if(b===a)return;let sv=false,hit=false;[b.saved,b.draft].forEach((y,i)=>{if(y&&y.val&&y.val.method==="cost"&&cstApply(y)){hit=true;if(i===0)sv=true}});if(hit)n++;
-    if(sv&&b.id&&b.saved)HOST.saveAsset(b.id,{valuation:toHost(b.saved,b).valuation}).then(()=>{writeLocal()}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ أعمدة التكلفة لأصل")+errMsg(err))})});
+    if(sv&&b.id&&b.saved)__avSave(b,{valuation:toHost(b.saved,b).valuation}).then(()=>{writeLocal()}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ أعمدة التكلفة لأصل")+errMsg(err))})});
   if(n)toast(__L("طُبّقت أعمدة التكلفة على")+" "+n+" "+__L("أصل بأسلوب التكلفة"))}
 function setMethod(m){const a=A[cur];if(!a||(m!=="market"&&m!=="cost"))return;const x=d();if(!x.val)x.val={price:"",count:"",factor:""};
   vTab=m;try{localStorage.setItem("assetReview.vTab",m)}catch(e){}
@@ -676,7 +684,7 @@ function compBlock(a){const x=stOf(a),v=x.val||{};if(v.method!=="market")return 
 function ccVal(x,c){const v=x.val||{},p=costParts(x),has=k=>String(v[k]??"").trim()!=="",o=()=>opinionFor(x,"cost");switch(c.t){
   case"in":if(c.k==="dis")return has("dis")?num(v.dis):(p&&p.A&&p.A.dis!=null?r2(p.A.dis):null);return num(v[c.k]);
   case"year":return num((x.specs||{}).year);
-  case"vyear":return num(v.vyear)??new Date().getFullYear();
+  case"vyear":return num(v.vyear)??__avVy();
   case"cond":return x.cond!=null&&CONDS[x.cond]?CONDS[x.cond][0]:null;
   case"pin":if(c.k==="phys")return has("phys")?num(v.phys):(p&&p.auto!=null?r2(p.auto):null);return num(v[c.k]);
   case"calc":return p&&p[c.k]!=null?r2(p[c.k]):null;
@@ -740,7 +748,7 @@ function printTitles(sheets){const d=sheets.map((s,i)=>s.print&&!s.noRep?`<defin
 function exportRows(mode){if(mode==="method"||mode==="methods")return methodSheets(mode==="methods");if(mode==="data"||mode==="dataval")return dataRows(mode==="dataval");
   const list=A.filter(inScope);
   const keys=[];list.forEach(a=>specColsOf(stOf(a)).forEach(c=>{if(c.kind!=="cond"&&c.kind!=="atype"&&c.kind!=="qty"&&!keys.find(k=>k.id===c.id))keys.push(c)}));
-  const unitOf=x=>{const o=opinionFor(x,methodOf(x));if(o==null)return null;return (x.val||{}).rnd!==false?Math.trunc(o+1e-9):r2(o)};
+  /* export_incomplete_patch: الأصل غير المكتمل بلا قيمة في الإكسل */const unitOf=x=>{if(!mChosen(x))return null;const o=opinionFor(x,methodOf(x));if(o==null)return null;return (x.val||{}).rnd!==false?Math.trunc(o+1e-9):r2(o)};
   const cols=[[__L("م"),5,6],[__L("المجلد"),14,2],[__L("الأصل"),18,2],[__L("الفئة"),12,2],[__L("نوع الأصل"),14,2],[__L("المواصفات"),30,2],[__L("الحالة"),10,2],[__L("الكمية"),8,6],...keys.filter(k=>k.id!=="atype").map(k=>[k.label,16,2]),[__L("الملاحظات"),30,2],[__L("نص الملاحظة الصوتية"),34,2],[__L("الصور المحددة"),9,6],
     [__L("أسلوب السوق: المقارن المعتمد بعد التسويات"),18,3],[__L("متوسط المقارنات بعد التسويات"),16,3],
     [__L("تكلفة الإحلال الحديثة"),16,3],[__L("سنة الصنع"),9,6],[__L("سنة التقييم"),9,6],[__L("العمر الفعلي"),9,6],[__L("العمر الافتراضي"),9,6],[__L("معامل الإهلاك المادي %"),10,6],[__L("قيمة الإهلاك المادي"),14,3],[__L("معامل الخردة %"),9,6],[__L("قيمة الخردة"),14,3],[__L("التقادم الوظيفي %"),9,6],[__L("التقادم الاقتصادي %"),9,6],[__L("تكاليف الفك"),14,3],[__L("أسلوب التكلفة: قيمة الوحدة"),16,3],
@@ -748,8 +756,8 @@ function exportRows(mode){if(mode==="method"||mode==="methods")return methodShee
   const aRow=(a,i)=>{const x=stOf(a),v=x.val||{},cp=costParts(x),ar=adoptedRow(x),u=unitOf(x),q=num(x.qty)??1;
     return [i+1,a.city,a.name,typeOf(x).name,x.specs.atype||"",x.desc||"",x.cond==null?"":(CONDS[x.cond]||[""])[0],x.qty,...keys.filter(k=>k.id!=="atype").map(k=>x.specs[k.id]||""),x.notes||"",(x.clips||[]).map(c=>c.text).filter(Boolean).join(" | "),a.sel.size,
       ar?cadj(ar,colsOf(x)):null,cavg(x),
-      num(v.rcn),num(x.specs.year),num(v.vyear)??new Date().getFullYear(),cp?cp.age:null,num(v.life),cp?r2(cp.phys):null,cp?cp.dep:null,v.cScrap?pct(v.res):null,cp&&v.cScrap?cp.S:null,v.cFunc?pct(v.func):null,v.cEcon?pct(v.econ):null,cp&&v.cDis?cp.dis:null,cp?cp.unit:null,
-      methodOf(x)==="cost"?__L("التكلفة"):__L("السوق"),v.useF?pct(v.factor):null,u,u==null?null:r2(u*q),v.done?__L("مكتمل"):__L("غير مكتمل"),score(x)]};
+      num(v.rcn),num(x.specs.year),num(v.vyear)??__avVy(),cp?cp.age:null,num(v.life),cp?r2(cp.phys):null,cp?cp.dep:null,v.cScrap?pct(v.res):null,cp&&v.cScrap?cp.S:null,v.cFunc?pct(v.func):null,v.cEcon?pct(v.econ):null,cp&&v.cDis?cp.dis:null,cp?cp.unit:null,
+      methodOf(x)==="cost"?__L("التكلفة"):__L("السوق"),v.useF?pct(v.factor):null,u,u==null?null:r2(u*q),__avComplete(x)?__L("مكتمل"):__L("غير مكتمل"),score(x)]};
   const head=cols.map(c=>({v:c[0],s:1}));const fin=cols.length-3;
   // comparables block for one asset (its own columns)
   const cBlock=a=>{const x=stOf(a),cl=colsOf(x),rows=((x.val||{}).comps)||[];if(!rows.length)return null;
@@ -766,7 +774,7 @@ function exportRows(mode){if(mode==="method"||mode==="methods")return methodShee
   const rows=[head];list.forEach((a,i)=>rows.push(aRow(a,i).map((v,ci)=>({v,s:cols[ci][2]}))));rows.push(totRow());
   const folders=[...new Set(list.map(a=>a.city))];
   const srows=[[__L("المجلد"),__L("عدد الأصول"),__L("مكتمل التقييم"),__L("إجمالي رأي القيمة النهائية (ريال)")].map(v=>({v,s:1}))];let sa=0,sd=0,ss=0;
-  folders.forEach(f=>{const l=list.filter(a=>a.city===f),dn=l.filter(a=>(stOf(a).val||{}).done).length,sm=l.reduce((s,a)=>{const x=stOf(a),u=unitOf(x);return s+(u==null?0:u*(num(x.qty)??1))},0);sa+=l.length;sd+=dn;ss+=sm;srows.push([{v:f,s:2},{v:l.length,s:6},{v:dn,s:6},{v:r2(sm),s:3}])});
+  folders.forEach(f=>{const l=list.filter(a=>a.city===f),dn=l.filter(a=>__avComplete(stOf(a))).length,sm=l.reduce((s,a)=>{const x=stOf(a),u=unitOf(x);return s+(u==null?0:u*(num(x.qty)??1))},0);sa+=l.length;sd+=dn;ss+=sm;srows.push([{v:f,s:2},{v:l.length,s:6},{v:dn,s:6},{v:r2(sm),s:3}])});
   srows.push([{v:__L("الإجمالي"),s:4},{v:sa,s:4},{v:sd,s:4},{v:r2(ss),s:5}]);
   const out=[{name:__L("الأصول"),rows,widths:W}];
   if(mode==="multi"){const cr=[];let cw=[];list.forEach(a=>{const b=cBlock(a);if(!b)return;cr.push([{v:a.city+" · "+a.name,s:1}]);b.rows.forEach(r=>cr.push(r));cr.push([]);if(b.cc.length>cw.length)cw=b.cc.map(c=>c[1])});
@@ -784,9 +792,9 @@ async function exportXlsx(mode,label){const sheets=exportRows(mode),blob=buildXl
   try{await navigator.clipboard.writeText(tsv);toast(__L("نُسخ الجدول. افتح إكسل واضغط لصق (Ctrl+V)"))}catch(e){}
   const u=URL.createObjectURL(blob),l=document.createElement("a");l.href=u;l.download=fn;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);return true}
 $("conds").onclick=e=>{if(e.target.id==="condAdd"){renderConds("new");return}const b=e.target.closest(".cond");if(!b||e.detail>1)return;const x=d(),v=+b.dataset.c;x.cond=x.cond===v?null:v;touch()};
-$("qInc").onclick=()=>{d().qty++;touch()};
-$("qDec").onclick=()=>{const x=d();x.qty=Math.max(0,x.qty-1);touch()};
-$("qty").onchange=e=>{d().qty=Math.max(0,parseInt(e.target.value)||0);touch()};
+$("qInc").onclick=()=>{const x=d();x.qty=__avQty((x.qty??0)+1);touch()};
+$("qDec").onclick=()=>{const x=d();x.qty=__avQty(x.qty-1);touch()};
+$("qty").onchange=e=>{d().qty=__avQty(e.target.value);touch()};
 $("specs").addEventListener("input",e=>{if(e.target.dataset.sh){const c=typeOf(d()).cols.find(q=>q.id===e.target.dataset.sh);if(c){c.label=e.target.value;$("specs").dataset.sig=specSig();persist()}return}const k=e.target.dataset.s;if(!k)return;d().specs[k]=k==="year"?yClean(e.target.value):e.target.value;const p=score(d());$("dMeter").textContent=`${__L("اكتمال البيانات")} ${p}%`;$("dBar").style.width=p+"%"});
 $("specs").addEventListener("change",e=>{if(e.target.dataset.sh){const c=typeOf(d()).cols.find(q=>q.id===e.target.dataset.sh);if(c&&!e.target.value.trim()){c.label=c.base?(e.target.defaultValue.trim()||__L("مواصفة")):__L("مواصفة");e.target.value=c.label;e.target.size=Math.max(4,c.label.length+1);$("specs").dataset.sig=specSig()}persist();renderMC(true);return}touch()});
 $("dName").oninput=e=>{d().desc=e.target.value};
@@ -900,7 +908,7 @@ function applyTx(a,key,text,force,local){let hit=false;
   (local?[a.draft]:[a.saved,a.draft]).forEach(x=>x&&(x.clips||[]).forEach(q=>{if(q.key===key&&(force||!String(q.text||"").trim())){q.text=text;hit=true}}));
   if(!hit)return false;
   if(!local&&a.id&&a.saved){a.saved.clipTexts=Object.assign({},a.saved.clipTexts||{},{[key]:text});
-    HOST.saveAsset(a.id,{valuation:toHost(a.saved,a).valuation}).then(()=>{writeLocal()}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ نص المقطع")+errMsg(err))})}
+    __avSave(a,{valuation:toHost(a.saved,a).valuation}).then(()=>{writeLocal()}).catch(err=>{if(!__dead)toast(__L("تعذّر حفظ نص المقطع")+errMsg(err))})}
   else persist();
   if(A[cur]===a){const c=clip(),ta=$("clipText");if(c&&c.key===key&&ta&&SR.activeElement!==ta)ta.value=c.text||"";renderList()}
   return true}
@@ -927,7 +935,7 @@ function renderSpecTable(x){const box=$("specs"),T=typeOf(x),keys=specColsOf(x),
   box.style.setProperty("--z",1);box.style.setProperty("--sz",SPT.z);$("spZv").textContent=Math.round(SPT.z*100)+"%";$("spZo").disabled=SPT.z<=.4;$("spZi").disabled=SPT.z>=1.4;
   let rebuilt=false;
   let spS=null;if(box.dataset.sig!==sig||!box.querySelector("table")){box.dataset.sig=sig;rebuilt=true;spS=[box.scrollLeft,scrSnap(box.parentElement),focSnap(box)];
-    box.innerHTML=keys.length?`<table class="spt ${SPT.two?"two":""}"><thead><tr>${keys.map(c=>`<th data-sk="${esc(c.id)}"${c.base?' class="base"':""}><div class="th-in"><span class="grip" draggable="true" data-gk="${esc(c.id)}" title="${__L("اسحب لتحريك العمود")}" aria-hidden="true">⋮⋮</span><input class="sph" data-sh="${esc(c.id)}" value="${esc(c.label)}" size="${Math.max(4,c.label.length+1)}" aria-label="${__L("عنوان المواصفة")}"><span class="thbs">${c.kind==="qty"?"":`<button type="button" class="thb" data-hide="${esc(c.id)}" title="${__L("إخفاء العمود")}" aria-label="${__L("إخفاء")} ${esc(c.label)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0112 6c6.5 0 10 6 10 6a17 17 0 01-3.1 3.9M6.6 6.6C3.8 8.3 2 12 2 12s3.5 6 10 6c1.7 0 3.2-.4 4.5-1"/></svg></button>`}${c.base?"":`<button type="button" class="thb del" data-del="${esc(c.id)}" title="${__L("حذف العمود")}" aria-label="${__L("حذف")} ${esc(c.label)}">×</button>`}</span></div></th>`).join("")}<th class="spx spF" title="${__L("نسبة التصفية تُخصم من رأي قيمة الوحدة")}"><div class="th-in">${hlIn("sp:f",__L("التصفية %"))}</div></th><th class="spx spOpH spR" title="${__L("رأي القيمة بعد التسويات والتصفية · بحسب خيار إزالة الكسر العشري")}"><div class="th-in">${hlIn("sp:opr",__L("رأي قيمة الوحدة"))}${xEye("opr")}</div></th><th class="spx spOpH spTot" title="${__L("رأي قيمة الوحدة × الكمية")}"><div class="th-in">${hlIn("sp:tot",__L("رأي القيمة النهائية"))}${xEye("tot")}</div></th></tr></thead><tbody><tr>${keys.map(c=>c.id==="atype"?__L(`<td class="sp-cond sp-at"><button type="button" class="cc-cell" id="atEdit" aria-haspopup="true" aria-label="نوع الأصل: اختر من القائمة"><span id="atTxt"></span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></td>`):c.kind==="cond"?__L(`<td class="sp-cond"><button type="button" class="cc-cell" id="condEdit" aria-haspopup="true" aria-label="الحالة: اختر من القائمة"><span id="condTxt"></span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></td>`):c.kind==="qty"?__L(`<td class="sp-qty"><div class="qc"><button type="button" class="qb" data-q="1" aria-label="زيادة الكمية">+</button><input id="spQty" inputmode="numeric" dir="ltr" aria-label="الكمية"><button type="button" class="qb" data-q="-1" aria-label="إنقاص الكمية">−</button></div></td>`):`<td><input id="sp-${esc(c.id)}" data-s="${esc(c.id)}"${c.id==="year"?' inputmode="numeric" dir="ltr" maxlength="4"':""} placeholder="—" aria-label="${esc(c.label)}"></td>`).join("")}<td class="spx spF"><span class="kc"><input id="spF" inputmode="decimal" dir="ltr" placeholder="0" aria-label="${__L("التصفية %")}"><i>%</i></span></td><td class="spx spOp spR fin"><b id="spOpR">—</b></td><td class="spx spOp fin sptot"><b id="spTot">—</b></td></tr></tbody></table>`:__L('<p class="sp-empty">كل الأعمدة مخفية. أظهرها من خيارات الجدول.</p>')}
+    box.innerHTML=keys.length?`<table class="spt ${SPT.two?"two":""}"><thead><tr>${keys.map(c=>`<th data-sk="${esc(c.id)}"${c.base?' class="base"':""}><div class="th-in"><span class="grip" draggable="true" data-gk="${esc(c.id)}" title="${__L("اسحب لتحريك العمود")}" aria-hidden="true">⋮⋮</span><input class="sph" data-sh="${esc(c.id)}" value="${esc(c.label)}" size="${Math.max(4,c.label.length+1)}" aria-label="${__L("عنوان المواصفة")}"><span class="thbs">${c.kind==="qty"?"":`<button type="button" class="thb" data-hide="${esc(c.id)}" title="${__L("إخفاء العمود")}" aria-label="${__L("إخفاء")} ${esc(c.label)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0112 6c6.5 0 10 6 10 6a17 17 0 01-3.1 3.9M6.6 6.6C3.8 8.3 2 12 2 12s3.5 6 10 6c1.7 0 3.2-.4 4.5-1"/></svg></button>`}${c.base?"":`<button type="button" class="thb del" data-del="${esc(c.id)}" title="${__L("حذف العمود")}" aria-label="${__L("حذف")} ${esc(c.label)}">×</button>`}</span></div></th>`).join("")}<th class="spx spF" title="${__L("نسبة التصفية تُخصم من رأي قيمة الوحدة")}"><div class="th-in">${hlIn("sp:f",__L("التصفية %"))}</div></th><th class="spx spOpH spR" title="${__L("رأي القيمة بعد التسويات والتصفية · بحسب خيار إزالة الكسر العشري")}"><div class="th-in">${hlIn("sp:opr",__L("رأي قيمة الوحدة"))}${xEye("opr")}</div></th><th class="spx spOpH spTot" title="${__L("رأي قيمة الوحدة × الكمية")}"><div class="th-in">${hlIn("sp:tot",__L("رأي القيمة النهائية"))}${xEye("tot")}</div></th></tr></thead><tbody><tr>${keys.map(c=>c.id==="atype"?__L(`<td class="sp-cond sp-at"><button type="button" class="cc-cell" id="atEdit" aria-haspopup="true" aria-label="نوع الأصل: اختر من القائمة"><span id="atTxt"></span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></td>`):c.kind==="cond"?__L(`<td class="sp-cond"><button type="button" class="cc-cell" id="condEdit" aria-haspopup="true" aria-label="الحالة: اختر من القائمة"><span id="condTxt"></span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></td>`):c.kind==="qty"?__L(`<td class="sp-qty"><div class="qc"><button type="button" class="qb" data-q="1" aria-label="زيادة الكمية">+</button><input id="spQty" inputmode="decimal" dir="ltr" aria-label="الكمية"><button type="button" class="qb" data-q="-1" aria-label="إنقاص الكمية">−</button></div></td>`):`<td><input id="sp-${esc(c.id)}" data-s="${esc(c.id)}"${c.id==="year"?' inputmode="numeric" dir="ltr" maxlength="4"':""} placeholder="—" aria-label="${esc(c.label)}"></td>`).join("")}<td class="spx spF"><span class="kc"><input id="spF" inputmode="decimal" dir="ltr" placeholder="0" aria-label="${__L("التصفية %")}"><i>%</i></span></td><td class="spx spOp spR fin"><b id="spOpR">—</b></td><td class="spx spOp fin sptot"><b id="spTot">—</b></td></tr></tbody></table>`:__L('<p class="sp-empty">كل الأعمدة مخفية. أظهرها من خيارات الجدول.</p>')}
   keys.forEach(c=>{const el=$("sp-"+c.id);if(el&&SR.activeElement!==el)el.value=x.specs[c.id]||""});
   renderTypeSel(x);renderSpBar(x);requestAnimationFrame(()=>hbar($("specs"),$("spHBar")));if(rebuilt&&$("mcBox").innerHTML)renderMC(true);
   const ct=$("condTxt");if(ct){const has=x.cond!=null&&CONDS[x.cond];ct.textContent=has?CONDS[x.cond][0]:__L("اختر الحالة");ct.classList.toggle("ph",!has)}
@@ -1003,10 +1011,10 @@ function addTypeCol(col){const T=typeOf(d());T.cols.push(col);persist();$("specs
 const zSet=z=>{SPT.z=Math.round(Math.max(.4,Math.min(1.4,z))*100)/100;sptKeep();renderSpecTable(d())};
 // Condition + quantity inside the technical data table
 function setCondByName(v){const x=d();v=String(v||"").trim();if(!v){x.cond=null;touch();return}let i=CONDS.findIndex(c=>c[0]===v);if(i<0){CONDS.push([v,"--c8"]);i=CONDS.length-1;renderConds();toast(__L("أُضيفت الحالة «")+v+__L("» للقائمة"))}x.cond=i;touch()}
-$("specs").addEventListener("change",e=>{if(e.target.id==="spCondIn"){e.stopImmediatePropagation();setCondByName(e.target.value)}else if(e.target.id==="spQty"){e.stopImmediatePropagation();d().qty=Math.max(0,parseInt(e.target.value)||0);touch()}},true);
+$("specs").addEventListener("change",e=>{if(e.target.id==="spCondIn"){e.stopImmediatePropagation();setCondByName(e.target.value)}else if(e.target.id==="spQty"){e.stopImmediatePropagation();d().qty=__avQty(e.target.value);touch()}},true);
 $("specs").addEventListener("input",e=>{if(e.target.id==="spCondIn"||e.target.id==="spQty")e.stopImmediatePropagation()},true);
 $("specs").addEventListener("keydown",e=>{if(e.target.id==="spCondIn"&&e.key==="Enter"){e.preventDefault();e.target.blur()}if(e.target.id==="spQty"&&e.key==="Enter"){e.preventDefault();e.target.blur()}});
-$("specs").addEventListener("click",e=>{const q=e.target.closest(".qb");if(q){const x=d();x.qty=Math.max(0,(x.qty||0)+(+q.dataset.q));touch();return}
+$("specs").addEventListener("click",e=>{const q=e.target.closest(".qb");if(q){const x=d();x.qty=__avQty((x.qty||0)+(+q.dataset.q));touch();return}
   if(e.target.closest("#condEdit")){e.stopPropagation();openCondPop(e.target.closest("#condEdit"),{kind:"asset"})}});
 let condEditI=null,condCtx={kind:"asset"};
 const ccRow=()=>condCtx.kind==="comp"?compsOf(d())[condCtx.r]:null;
@@ -1289,7 +1297,7 @@ $("ocr").onclick=e=>{const b=e.target.closest("[data-ocr]");if(!b)return;const a
 $("form").onsubmit=e=>e.preventDefault();
 
 function toast(t){const el=$("toast");el.textContent=t;el.classList.add("show");clearTimeout(toast.h);toast.h=setTimeout(()=>el.classList.remove("show"),1800)}
-function save(){const a=A[cur];if(a.draft){const prev=a.saved;if(isDirty(a)){a.saved=structuredClone(a.draft);a.draft=null;pushSave(a,prev,a.saved)}else a.draft=null}toast(__L("تم حفظ بيانات ")+a.name);renderList();renderData()}
+/* save_toast_patch: رسالة الحفظ بعد نجاحه على الخادم */function save(){const a=A[cur];let sent=null;if(a.draft){const prev=a.saved;if(isDirty(a)){a.saved=structuredClone(a.draft);a.draft=null;sent=pushSave(a,prev,a.saved)}else a.draft=null}const done=()=>toast(__L("تم حفظ بيانات ")+a.name);if(sent)sent.then(ok=>{if(ok&&!__dead)done()});else done();renderList();renderData()}
 function select(i){if(i<0||!A[i])return;if(rec)rec.stop();if(dictT){setDictVal(dictBase.trim());stopDict();dictT=null}stopAudio();clipIdx=0;pos=0;cur=i;img=0;renderList();renderPhotos();renderData();loadDetail(A[i]);
   const sm=matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth";
   SR.querySelector(".data-col").scrollTo({top:0,behavior:sm});$("photos").scrollTo({top:0,behavior:sm});
@@ -1508,7 +1516,7 @@ on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;
    g.addEventListener("keydown",e=>{const d=e.key==="ArrowDown"?16:e.key==="ArrowUp"?-16:0;if(!d)return;e.preventDefault();e.stopPropagation();L.th=Math.max(110,Math.min(700,(L.th||dsc.offsetHeight)+d));F.style.setProperty("--toph",L.th+"px");keep()});
    if(L.th)F.style.setProperty("--toph",L.th+"px")}
   new ResizeObserver(()=>apply()).observe(F);apply()})();
-$("vDone").onclick=e=>{e.stopPropagation();const x=d();if(!x.val)x.val={price:"",count:"",factor:""};if(!x.val.done&&!mChosen(x)){needPick();return}x.val.done=!x.val.done;touch();renderVal();renderList();toast(x.val.done?__L("تم تحديد تقييم ")+A[cur].name+__L(" مكتملًا"):__L("أُرجع التقييم غير مكتمل"))};
+$("vDone").onclick=e=>{e.stopPropagation();const x=d();if(!x.val)x.val={price:"",count:"",factor:""};if(!x.val.done&&!mChosen(x)){needPick();return}if(!x.val.done&&__avFinal(x)==null){toast(__L("لا توجد قيمة نهائية لهذا الأصل")+": "+(methodOf(x)==="cost"?__L("أكمل بيانات أسلوب التكلفة"):__L("اعتمد مقارنًا من جدول المقارنات")+" (✓)"));return}x.val.done=!x.val.done;touch();renderVal();renderList();toast(x.val.done?__L("تم تحديد تقييم ")+A[cur].name+__L(" مكتملًا"):__L("أُرجع التقييم غير مكتمل"))};
 $("vopUse").onchange=e=>{const x=d();if(!x.val)x.val={price:"",count:"",factor:""};x.val.useF=e.target.checked;touch();renderVal();if(e.target.checked)$("vopF").focus()};
 $("vopF").oninput=e=>{const x=d();x.val.factor=e.target.value;const vf=$("vFactor");if(vf)vf.value=e.target.value;updOpinion(x);$("vRes").textContent=money(mktOf(x));renderCost(x)};
 $("vopF").onchange=touch;
@@ -1574,7 +1582,7 @@ $("layoutReset").onclick=()=>{try{flushPersist();writeLocal();
  const costCell=(x,c,p,v)=>{const O=v.ov||{};switch(c.t){
    case"cond":return{v:condName(x.cond),f:"text"};
    case"year":return{v:num((x.specs||{}).year),f:"year"};
-   case"vyear":return{v:num(v.vyear)??new Date().getFullYear(),f:"year"};
+   case"vyear":return{v:num(v.vyear)??__avVy(),f:"year"};
    case"in":if(c.k==="life")return{v:num(v.life),f:"num"};if(c.k==="dis")return{v:String(v.dis??"").trim()!==""?num(v.dis):(p&&p.A?p.A.dis:null),f:"money"};return{v:num(v[c.k]),f:"money"};
    case"pin":if(c.k==="phys")return{v:String(v.phys??"").trim()!==""?pct(v.phys):(p&&p.auto!=null?r2(p.auto):null),f:"pct"};return{v:pct(v[c.k]),f:"pct"};
    case"calc":return{v:p?p[c.k]:null,f:c.k==="age"?"num":"money",manual:String(O[c.k]??"").trim()!==""};
@@ -1720,7 +1728,7 @@ function uxTip(a){const x=stOf(a);if(!mChosen(x))return a.name+" · "+__L("أس�
   const m=methodOf(x),v=x.val||{},o=opinionFor(x,m),q=num(x.qty)??1,u=o==null?null:v.rnd!==false?Math.trunc(o+1e-9):r2(o);
   return [a.name,__L("أسلوب التقييم")+": "+mName(x),__L("رأي قيمة الوحدة")+": "+money(u),__L("رأي القيمة النهائية")+": "+money(u==null?null:r2(u*q))].join("\n")}
 function uxValCount(){const el=$("progText");if(!el)return;const sc=A.filter(inScope);if(!sc.length)return;
-  const n=sc.filter(a=>{const v=stOf(a).val;return !!(v&&v.done)}).length;el.textContent+=` · ${__L("قُيّم")} ${n} ${__L("من")} ${sc.length}`}
+  const n=sc.filter(a=>__avComplete(stOf(a))).length;el.textContent+=` · ${__L("قُيّم")} ${n} ${__L("من")} ${sc.length}`}
 {const ul=$("assetList");ul.addEventListener("mouseover",e=>{const b=e.target.closest&&e.target.closest("button.asset[data-i]");if(!b||b.dataset.uxTip==="1")return;
    const a=A[+b.dataset.i];if(!a)return;try{b.title=uxTip(a);b.dataset.uxTip="1"}catch(err){}})}
 {const _rl=renderList;renderList=function(){const o=_rl.apply(this,arguments);try{uxValCount()}catch(e){}return o}}

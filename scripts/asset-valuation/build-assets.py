@@ -62,6 +62,9 @@ html = _export_menu_markup(html)
 # وصف خيارات التصدير: «أسلوب التكلفة في ورقة مستقلة» (valuation_ux_patch.py)
 from valuation_ux_patch import patch_markup as _ux_markup
 html = _ux_markup(html)
+# خانة الكمية تقبل الكسور: لوحة مفاتيح الجوال بفاصلة عشرية (localized_number_patch.py)
+from localized_number_patch import patch_markup as _localized_number_markup
+html = _localized_number_markup(html)
 rep("<span>البيانات تُحفظ تلقائيًا في هذا المتصفح</span>", "<span>البيانات والصور مرتبطة بتبويب «الأصول» · احفظ بـ <kbd>Ctrl</kbd>+<kbd>S</kbd></span>")
 # بطاقة لوحة البيانات: صورة اللوحة المعيّنة أيقونة مصغّرة بجانب اسمها، والبيانات المقروءة تملأ البطاقة
 rep('<div class="pl-st" id="plateSt"></div>', '<div class="pl-row"><div class="pl-img-w" id="plateImgW"></div><div class="pl-st" id="plateSt"></div></div>')

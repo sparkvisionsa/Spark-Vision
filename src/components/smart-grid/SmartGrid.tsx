@@ -59,6 +59,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { MV_FORMULA_SHEET } from "@/lib/mv-hyperformula";
 import { cn } from "@/lib/utils";
+import { useMvLiveRefresh } from "@/components/workspace/workspace-sections/machine-valuation/mv-realtime";
 
 export type SmartGridAssetType =
   | "vehicles"
@@ -269,6 +270,22 @@ function getColumnWidth(column: AssetColumnDescriptor) {
   }
 }
 
+/**
+ * الصف بعد تعديل محلي لخلية: ‎readCellValue‎ يقرأ ‎rawData‎ أولًا، فإن كان العمود منها
+ * تُحدَّث هناك أيضًا، وإلا بقيت الخلية تعرض القيمة المستوردة القديمة حتى يُعاد الجلب.
+ */
+function withLocalCellValue(
+  item: SmartGridAssetRecord,
+  columnKey: string,
+  value: AssetPrimitive,
+): SmartGridAssetRecord {
+  const next: SmartGridAssetRecord = { ...item, [columnKey]: value };
+  if (item.rawData && Object.prototype.hasOwnProperty.call(item.rawData, columnKey)) {
+    next.rawData = { ...item.rawData, [columnKey]: value };
+  }
+  return next;
+}
+
 function readCellValue(item: SmartGridAssetRecord, columnKey: string): AssetPrimitive | string {
   const rawValue = item.rawData?.[columnKey];
   if (isAssetPrimitive(rawValue)) {
@@ -432,6 +449,13 @@ export default function SmartGrid({
   const saveTimerRef = useRef<number | null>(null);
   const hyperFormulaRef = useRef<HyperFormula | null>(null);
   const pendingPatchesRef = useRef<Map<string, PendingAssetPatch>>(new Map());
+  /** آخر تعديل لكل خلية: خلية فشل حفظها لا تُرجَع إن عدّلها المستخدم بعد إرسال الطلب. */
+  const latestCellChangeRef = useRef<Map<string, CellChange>>(new Map());
+  /**
+   * القيمة التي ترجع لها الخلية لو فشل حفظ التعديل: ‎previousValue‎، إلا إن حلّ التعديل محل تعديل
+   * لم يُرسل بعد لنفس الخلية، فتبقى قيمة ما قبل أول تعديل (القيمة الثانية لم تُحفظ قط).
+   */
+  const revertValueRef = useRef<WeakMap<CellChange, AssetPrimitive>>(new WeakMap());
 
   const [rows, setRows] = useState<SmartGridAssetRecord[]>([]);
   const [columns, setColumns] = useState<AssetColumnDescriptor[]>([]);
@@ -592,10 +616,28 @@ export default function SmartGrid({
     syncFormulaSheet(rows, columns);
   }, [columns, rows, syncFormulaSheet]);
 
+  /**
+   * تسلسل التعديلات المحلية: يزيد مع كل تعديل خلية (أو لصق)، وبدء أي عملية على الجدول، وتغيير
+   * الصفحة/الترتيب/الفلتر. رد تحميل بدأ قبل ذلك قديم: لا يُعرض، ويُعاد التحميل بعد انتهاء العملية.
+   */
+  const localSeqRef = useRef(0);
+  const localBusy =
+    isSaving || editingCell !== null || isAddColumnOpen || renameColumnOpen ||
+    contextMenuState !== null || isSubmittingColumn || isRenamingColumn || isDeletingRows ||
+    isAppendingRow || isRenamingSheet;
+  const localBusyRef = useRef(localBusy);
+  localBusyRef.current = localBusy;
+  const liveMissedRef = useRef(false);
+  const [liveRetry, setLiveRetry] = useState(0);
+
   const fetchAssets = useCallback(
-    async (signal?: AbortSignal) => {
-      setIsLoading(true);
-      setLoadError(null);
+    /** ‎silent‎: تحديث مباشر بعد تعديل زميل — بلا طبقة «جارٍ التحميل» ولا رسالة خطأ فوق البيانات الظاهرة. */
+    async (signal?: AbortSignal, silent = false) => {
+      const seqAtStart = localSeqRef.current;
+      if (!silent) {
+        setIsLoading(true);
+        setLoadError(null);
+      }
 
       try {
         const useSheetRowOrder = Boolean(
@@ -642,6 +684,13 @@ export default function SmartGrid({
         }
 
         const payload = JSON.parse(text) as ListAssetsResponse;
+        if (signal?.aborted) return;
+        // تعديل محلي أو تغيير صفحة بعد بدء الطلب، أو تعديل لم يُحفظ، أو عملية جارية: الرد قديم.
+        if (localSeqRef.current !== seqAtStart || pendingPatchesRef.current.size > 0 || localBusyRef.current) {
+          liveMissedRef.current = true;
+          setLiveRetry((value) => value + 1);
+          return;
+        }
         setRows(payload.items);
         setColumns(payload.columns);
         setTotal(payload.total);
@@ -655,10 +704,10 @@ export default function SmartGrid({
         setSelectedRowIds((current) => current.filter((id) => nextRowIds.has(id)));
         setSelectionAnchorId((current) => (current && nextRowIds.has(current) ? current : null));
       } catch (error) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || silent) return;
         setLoadError(error instanceof Error ? error.message : "تعذّر تحميل بيانات الأصول.");
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !silent) {
           setIsLoading(false);
         }
       }
@@ -677,11 +726,37 @@ export default function SmartGrid({
     ],
   );
 
+  // يُعلن قبل تأثير التحميل: الطلب الجديد يأخذ التسلسل بعد الزيادة.
+  useEffect(() => {
+    localSeqRef.current += 1; // صفحة أو ترتيب أو فلتر آخر
+  }, [fetchAssets]);
+  useEffect(() => {
+    if (localBusy) localSeqRef.current += 1; // بدأ تحرير أو حفظ أو عملية
+  }, [localBusy]);
+
   useEffect(() => {
     const controller = new AbortController();
     void fetchAssets(controller.signal);
     return () => controller.abort();
   }, [fetchAssets, refreshToken, listNonce]);
+
+  // تعديل زميل (أو تبويب آخر) على أصول هذا المشروع يظهر هنا دون إعادة فتح الجدول.
+  // يتوقف أثناء تحرير خلية، أو تعديل لم يُحفظ بعد، أو حفظ جارٍ، أو نافذة/قائمة مفتوحة؛ ويُطبَّق فور انتهائها.
+  // إشعار لمشروع آخر يُتجاهل (داخل ‎useMvLiveRefresh‎)، وكذلك تغييرات الصور وحدها.
+  const liveHeld = isLoading || localBusy;
+  useMvLiveRefresh(projectId, async () => {
+    if (pendingPatchesRef.current.size > 0) {
+      liveMissedRef.current = true;
+      return;
+    }
+    liveMissedRef.current = false;
+    await fetchAssets(undefined, true);
+  }, { resources: ["assets"], ignoreScopes: ["media"], paused: liveHeld, enabled: Boolean(projectId) });
+  useEffect(() => {
+    if (liveHeld || !liveMissedRef.current || pendingPatchesRef.current.size > 0) return;
+    liveMissedRef.current = false;
+    void fetchAssets(undefined, true);
+  }, [fetchAssets, liveHeld, liveRetry]);
 
   useEffect(() => {
     if (!onSheetDimensionsChange || !sheetColumns || !importId.trim() || !importSheetName?.trim()) {
@@ -908,10 +983,9 @@ export default function SmartGrid({
       setIsSaving(true);
 
       try {
-        const successfulChanges: CellChange[] = [];
-
-        await Promise.all(
-          sanitizedEntries.map(async ({ assetId, changes, cellChanges }) => {
+        // كل أصل وحده: فشل أصل لا يمنع إبلاغ ‎onSave‎ بما حُفظ من غيره.
+        const results = await Promise.allSettled(
+          sanitizedEntries.map(async ({ assetId, changes }) => {
             const response = await fetch(`/api/assets/${assetId}`, {
               method: "PATCH",
               credentials: "include",
@@ -925,13 +999,66 @@ export default function SmartGrid({
             if (!response.ok) {
               throw new Error("تعذّر حفظ بعض التعديلات.");
             }
-
-            successfulChanges.push(...cellChanges);
           }),
         );
 
-        if (successfulChanges.length > 0) {
-          onSave(successfulChanges);
+        const successfulChanges: CellChange[] = [];
+        const failedChanges: CellChange[] = [];
+        let firstError: unknown = null;
+        for (let index = 0; index < results.length; index += 1) {
+          const result = results[index];
+          const { cellChanges } = sanitizedEntries[index];
+          if (result.status === "fulfilled") {
+            successfulChanges.push(...cellChanges);
+          } else {
+            failedChanges.push(...cellChanges);
+            if (firstError === null) firstError = result.reason ?? new Error("تعذّر حفظ بعض التعديلات.");
+          }
+        }
+
+        // الخلية التي فشل حفظها ترجع لقيمتها السابقة، إلا إن عدّلها المستخدم بعد إرسال الطلب:
+        // تعديل أحدث ينتظر في ‎pendingPatchesRef‎، أو أُرسل في طلب آخر، أو لم تعد الخلية تعرض القيمة الفاشلة.
+        const latest = latestCellChangeRef.current;
+        const revertChanges = failedChanges.filter((change) => {
+          const key = `${change.assetId}\u0000${change.columnKey}`;
+          const newerPending = pendingPatchesRef.current
+            .get(change.assetId)
+            ?.cellChanges.some((pending) => pending.columnKey === change.columnKey);
+          return !newerPending && latest.get(key) === change;
+        });
+        for (const change of [...successfulChanges, ...failedChanges]) {
+          const key = `${change.assetId}\u0000${change.columnKey}`;
+          if (latest.get(key) === change) latest.delete(key);
+        }
+        if (revertChanges.length > 0) {
+          setRows((currentRows) =>
+            currentRows.map((item) => {
+              let next = item;
+              for (const change of revertChanges) {
+                if (change.assetId !== item.id) continue;
+                if (readCellValue(next, change.columnKey) !== change.nextValue) continue;
+                next = withLocalCellValue(
+                  next,
+                  change.columnKey,
+                  revertValueRef.current.has(change)
+                    ? (revertValueRef.current.get(change) as AssetPrimitive)
+                    : change.previousValue,
+                );
+              }
+              return next;
+            }),
+          );
+        }
+
+        if (successfulChanges.length > 0) onSave(successfulChanges);
+        if (firstError !== null) {
+          onSaveStateChange?.("error");
+          toast({
+            variant: "destructive",
+            description:
+              firstError instanceof Error ? firstError.message : "تعذّر حفظ بعض التعديلات.",
+          });
+        } else if (successfulChanges.length > 0) {
           onSaveStateChange?.("saved");
         }
       } catch (error) {
@@ -973,12 +1100,23 @@ export default function SmartGrid({
 
       existing.changes[change.columnKey] =
         change.persistedValue === undefined ? null : change.persistedValue;
+      const replaced = existing.cellChanges.find((item) => item.columnKey === change.columnKey);
+      if (replaced) {
+        revertValueRef.current.set(
+          change,
+          revertValueRef.current.has(replaced)
+            ? (revertValueRef.current.get(replaced) as AssetPrimitive)
+            : replaced.previousValue,
+        );
+      }
       existing.cellChanges = [
         ...existing.cellChanges.filter((item) => item.columnKey !== change.columnKey),
         change,
       ];
 
       pendingPatchesRef.current.set(assetId, existing);
+      latestCellChangeRef.current.set(`${assetId}\u0000${change.columnKey}`, change);
+      localSeqRef.current += 1;
       scheduleSave();
     },
     [scheduleSave],
@@ -1045,10 +1183,7 @@ export default function SmartGrid({
     setRows((currentRows) =>
       currentRows.map((item) =>
         item.id === editingCell.assetId
-          ? {
-              ...item,
-              [column.key]: nextLocalValue,
-            }
+          ? withLocalCellValue(item, column.key, nextLocalValue)
           : item,
       ),
     );
@@ -1112,7 +1247,7 @@ export default function SmartGrid({
           setRows((cur) =>
             cur.map((item) =>
               item.id === targetRow.id
-                ? { ...item, [targetCol.key]: persistedValue }
+                ? withLocalCellValue(item, targetCol.key, persistedValue)
                 : item,
             ),
           );

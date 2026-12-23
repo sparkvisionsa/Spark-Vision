@@ -1,10 +1,11 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Bot, ChevronLeft, FileCog, MousePointer2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { LanguageContext } from "@/components/layout-provider";
 import { type SupportArticle } from "./support-types";
 import { useHelperRecording } from "@/components/helper-recording-provider";
 import ScreenRecorder from "./screen-recorder";
@@ -93,6 +94,7 @@ export default function SupportDock({ assistantOpen, onAssistantOpen, recorderOp
   const dock = useRef<HTMLDivElement>(null);
   const placement = useDockPlacement(dock);
   const { helperToolsOpen, openHelperTools } = useHelperRecording();
+  const isArabic = (useContext(LanguageContext)?.language ?? "ar") === "ar";
   const onHelperTools = pathname === "/helper-tools" || pathname.startsWith("/helper-tools/") || helperToolsOpen;
   const hideDock = recorderOpen;
   const recorderChange = useCallback((value: boolean) => onRecorderOpen(value), [onRecorderOpen]);
@@ -101,7 +103,7 @@ export default function SupportDock({ assistantOpen, onAssistantOpen, recorderOp
       <button
         type="button"
         onClick={() => onAssistantOpen(!assistantOpen)}
-        aria-label="فتح مساعد فاليو تك"
+        aria-label={isArabic ? "فتح مساعد فاليو تك" : "Open the Value Tech assistant"}
         aria-expanded={assistantOpen}
         className={cn(
           "group relative flex h-[3.25rem] w-[4.55rem] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-[1.2rem] border text-[#1c1917] transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-yellow-300/70",
@@ -115,19 +117,19 @@ export default function SupportDock({ assistantOpen, onAssistantOpen, recorderOp
           <Bot className="h-4 w-4" />
           <span className={cn("absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500 ring-2", assistantOpen ? "ring-yellow-700" : "ring-yellow-300")} />
         </span>
-        <span className="relative px-1 text-center text-[11px] font-extrabold leading-tight tracking-tight">اسأل<br />فاليو تك</span>
+        <span className="relative px-1 text-center text-[11px] font-extrabold leading-tight tracking-tight">{isArabic ? <>اسأل<br />فاليو تك</> : <>Ask<br />Value Tech</>}</span>
       </button>
       {!onHelperTools && (
         <button
           type="button"
           onClick={openHelperTools}
-          title="الأدوات المساعدة: تصوير الشاشة وتحويل الملفات"
-          aria-label="فتح الأدوات المساعدة"
+          title={isArabic ? "الأدوات المساعدة: تصوير الشاشة وتحويل الملفات" : "Helper tools: screen recording and file conversion"}
+          aria-label={isArabic ? "فتح الأدوات المساعدة" : "Open helper tools"}
           className="group relative flex h-[3.25rem] w-[4.55rem] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-[1.2rem] border border-yellow-400/90 bg-[linear-gradient(180deg,#fde047_0%,#facc15_50%,#eab308_100%)] text-[#1c1917] shadow-[0_0_0_1px_rgba(255,255,255,0.35)_inset,0_6px_14px_rgba(234,179,8,0.38)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[linear-gradient(180deg,#fef08a_0%,#fde047_48%,#facc15_100%)] hover:shadow-[0_8px_18px_rgba(250,204,21,0.48)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-yellow-300/70"
         >
           <span aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_18%,rgba(255,255,255,0.42),transparent_58%)]" />
           <FileCog className="relative h-4 w-4 transition-transform duration-200 group-hover:scale-110 group-hover:rotate-12" />
-          <span className="relative px-1 text-center text-[11px] font-extrabold leading-tight tracking-tight">أدوات<br />مساعدة</span>
+          <span className="relative px-1 text-center text-[11px] font-extrabold leading-tight tracking-tight">{isArabic ? <>أدوات<br />مساعدة</> : <>Helper<br />tools</>}</span>
         </button>
       )}
     </div>

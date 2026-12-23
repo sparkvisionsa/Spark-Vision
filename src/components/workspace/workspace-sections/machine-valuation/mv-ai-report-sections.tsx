@@ -257,10 +257,29 @@ export function resolveAiVariable(source: string | undefined, ctx: MvAiVariableC
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-/** Resolves {{project.clientName}}-style placeholders used by report models. */
+/**
+ * Resolves {{project.clientName}}-style placeholders used by report models.
+ * متغير بلا قيمة (أو غير معروف) يُحذف من النص مع المسافة التي قبله، فلا يظهر «{{…}}» في التقرير
+ * (العرض وWord وPDF)، ويُرجع اسمه في ‎missing‎ لتعرضه رسالة ما قبل التصدير.
+ */
+export function resolveReportModelTextWithGaps(
+  template: string | undefined,
+  ctx: MvAiVariableContext,
+): { text: string; missing: string[] } {
+  if (!template) return { text: "", missing: [] };
+  const missing: string[] = [];
+  const text = template.replace(/[ \t]?{{\s*([^{}]+?)\s*}}/g, (token, source: string) => {
+    const value = resolveAiVariable(source, ctx);
+    if (value != null) return token.startsWith("{{") ? value : `${token[0]}${value}`;
+    const name = `{{${source.trim()}}}`;
+    if (!missing.includes(name)) missing.push(name);
+    return "";
+  });
+  return { text, missing };
+}
+
 export function resolveReportModelText(template: string | undefined, ctx: MvAiVariableContext): string {
-  if (!template) return "";
-  return template.replace(/{{\s*([^{}]+?)\s*}}/g, (token, source: string) => resolveAiVariable(source, ctx) ?? token);
+  return resolveReportModelTextWithGaps(template, ctx).text;
 }
 
 /**

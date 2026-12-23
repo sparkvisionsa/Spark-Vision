@@ -329,7 +329,7 @@ function ValueTechSidebarAccount({
               dark ? "text-white" : "text-slate-900",
             )}
           >
-            {displayName}
+            <bdi>{displayName}</bdi>
           </p>
           <p
             className={cn(

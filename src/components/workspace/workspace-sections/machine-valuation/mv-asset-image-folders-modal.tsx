@@ -1,5 +1,6 @@
 "use client";
 
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus, Loader2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ import {
   normalizeImportResult,
   withSheetImportIds,
 } from "./asset-import-panel";
+import { mvDisplaySheetName } from "./mv-display-text";
 
 const ACCEPTED_ASSET_IMPORT_FILES =
   ".xlsx,.xlsm,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroenabled.12,application/vnd.ms-excel,text/csv,application/csv";
@@ -70,7 +72,7 @@ function readAssetImportFromSession(projectId: string): AssetImportResult | null
 function writeAssetImportToSession(projectId: string, result: AssetImportResult | null) {
   if (typeof window === "undefined") return;
   if (result) {
-    window.sessionStorage.setItem(assetImportSessionStorageKey(projectId), JSON.stringify(result));
+    writeStorageOrForget(window.sessionStorage, assetImportSessionStorageKey(projectId), () => JSON.stringify(result));
   } else {
     window.sessionStorage.removeItem(assetImportSessionStorageKey(projectId));
   }
@@ -531,7 +533,7 @@ export function MvAssetImageFoldersModal({
                       value={`${sheet.importId}::${sheet.sheetName}`}
                       className="text-[12px]"
                     >
-                      <span dir="auto">{sheet.sheetName}</span>
+                      <span dir="auto">{mvDisplaySheetName(sheet.sheetName)}</span>
                       <span className="me-1 text-[10px] opacity-70">
                         ({numberFormatter.format(sheet.rowCount)})
                       </span>

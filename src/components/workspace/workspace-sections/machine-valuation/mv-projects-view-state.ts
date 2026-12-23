@@ -1,3 +1,5 @@
+import { MV_TAQEEM_STATUSES, type MvTaqeemStatus } from "./mv-taqeem-status";
+
 export const MV_PROJECTS_PAGE_SIZES = [5, 10, 50, 100] as const;
 export type MvProjectsPageSize = (typeof MV_PROJECTS_PAGE_SIZES)[number];
 export type MvProjectsStoredStatusFilter =
@@ -7,6 +9,9 @@ export type MvProjectsStoredStatusFilter =
   | "completed"
   | "on_hold"
   | "cancelled";
+
+/** حالة «قيمة» المخزنة، أو ‎none‎ لمشروع لم يُفحص. */
+export type MvProjectsTaqeemFilter = "all" | "none" | MvTaqeemStatus;
 
 export type MvProjectsViewState = {
   currentPage: number;
@@ -18,6 +23,7 @@ export type MvProjectsViewState = {
   stageCard: string | null;
   /** نوع المشروع (معرّف نموذج بيانات التقرير) أو "all". */
   projectType: string;
+  taqeemFilter: MvProjectsTaqeemFilter;
 };
 
 export const DEFAULT_MV_PROJECTS_VIEW_STATE: MvProjectsViewState = {
@@ -28,6 +34,7 @@ export const DEFAULT_MV_PROJECTS_VIEW_STATE: MvProjectsViewState = {
   sortRecentlyWorked: false,
   stageCard: null,
   projectType: "all",
+  taqeemFilter: "all",
 };
 
 const MV_PROJECTS_VIEW_STATE_KEY = "mv:projects:view:v1";
@@ -39,6 +46,7 @@ const STATUS_FILTERS = new Set<MvProjectsStoredStatusFilter>([
   "on_hold",
   "cancelled",
 ]);
+const TAQEEM_FILTERS = new Set<MvProjectsTaqeemFilter>(["all", "none", ...MV_TAQEEM_STATUSES]);
 const LEGACY_STATUS_FILTERS: Record<string, MvProjectsStoredStatusFilter> = {
   review: "in_progress",
   approved: "completed",
@@ -72,6 +80,9 @@ export function normalizeMvProjectsViewState(value: unknown): MvProjectsViewStat
       : null,
     projectType: typeof raw.projectType === "string" && raw.projectType.trim()
       ? raw.projectType.trim().slice(0, 120)
+      : "all",
+    taqeemFilter: TAQEEM_FILTERS.has(raw.taqeemFilter as MvProjectsTaqeemFilter)
+      ? raw.taqeemFilter as MvProjectsTaqeemFilter
       : "all",
   };
 }

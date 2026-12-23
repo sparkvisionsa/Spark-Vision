@@ -272,9 +272,12 @@ export default function AuthTrackingProvider({
       ? `${nextUser.id}:${nextUser.companyId ?? ""}:${nextUser.role}`
       : null;
     if (principalRef.current === nextPrincipal) return;
+    // أول تعرّف على المستخدم عند فتح الصفحة ليس خروجًا: معاينات PDF المحفوظة تبقى كما كانت.
+    const firstResolution = principalRef.current === undefined && nextPrincipal !== null;
     principalRef.current = nextPrincipal;
     actionQueueRef.current = [];
-    resetAuthBoundClientState();
+    // خروج أو انتهاء الجلسة أو تغيّر المستخدم: معاينات PDF المحفوظة على هذا المتصفح تُمسح (داخل الدالة).
+    resetAuthBoundClientState({ keepReportPreviews: firstResolution });
   }, []);
 
   const applySnapshot = useCallback((snapshot: SessionPayload) => {
@@ -640,22 +643,10 @@ export default function AuthTrackingProvider({
       });
     };
 
+    // لا يُرسل «نهاية الجلسة» عند مغادرة الصفحة: الإغلاق والتحديث والتنقل كلها تمر من هنا، ونجاحه
+    // كان يُنهي الجلسة فيرفض الدعم والتحديث اللحظي الطلبات حتى أول طلب تالٍ. مسار الخادم باقٍ كما هو.
     const onBeforeUnload = () => {
-      const elapsed = Date.now() - heartbeatStartRef.current;
-      const idleFor = Date.now() - lastInteractionRef.current;
-      const idleMs = idleFor > 60_000 ? elapsed : 0;
-      const activeMs = idleFor > 60_000 ? 0 : elapsed;
-      const payload = {
-        eventType: "end",
-        pageUrl: window.location.href,
-        referrer: document.referrer,
-        localBackupId: getOrCreateLocalBackupId(),
-        idleMs,
-        activeMs,
-        durationMs: elapsed,
-      };
       try {
-        navigator.sendBeacon(toApiUrl("/api/track/session"), JSON.stringify(payload));
         const queued = actionQueueRef.current.splice(0, 50);
         if (queued.length > 0) {
           navigator.sendBeacon(toApiUrl("/api/track/action"), JSON.stringify({ actions: queued }));

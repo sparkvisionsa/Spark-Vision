@@ -9,6 +9,7 @@ import { MvPageLoading } from "./mv-ui";
 import { loadClientChunk } from "@/lib/load-client-chunk";
 import { resolveSettingsSection, resolveSettingsTab } from "./mv-settings-nav";
 import { MvProjectAccessGate } from "./mv-project-access-gate";
+import { MvTaqeemModalProvider } from "./mv-taqeem-modal";
 import { useMvRealtimeCacheSync } from "./mv-realtime";
 
 /** هيكل خفيف أثناء تحميل مقطع ديناميكي — دون تغطية كاملة للشاشة (يختلف عن PageTransitionLoader لجذر الـ workspace). */
@@ -119,6 +120,10 @@ function parseMvPath(pathname: string) {
       if (segments[2] === "files") {
         return { view: "report-files-workflow" as const, projectId, segments };
       }
+      // رابط مباشر لنافذة «الرفع على قيمة» (‎MvTaqeemModalProvider‎): تُفتح فوق بيانات التقرير.
+      if ((segments[2] === "qima" || segments[2] === "taqeem") && segments.length === 3) {
+        return { view: "report-data-workflow" as const, projectId, segments };
+      }
       if (segments[2] === "certificate") {
         return { view: "certificate-workflow" as const, projectId, segments };
       }
@@ -157,6 +162,14 @@ function parseMvPath(pathname: string) {
 }
 
 export default function MachineValuationSection() {
+  return (
+    <MvTaqeemModalProvider>
+      <MachineValuationView />
+    </MvTaqeemModalProvider>
+  );
+}
+
+function MachineValuationView() {
   const { currentPath } = useMvInPageNavigation();
   // One listener for the whole section: a change made anywhere drops the cached
   // copies it made stale, whichever screen happens to be open.

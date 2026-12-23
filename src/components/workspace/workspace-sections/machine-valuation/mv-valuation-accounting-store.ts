@@ -1,3 +1,4 @@
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
 import type { ActiveImportSheetRef, AssetImportResult } from "./asset-import-panel";
 
 export const MV_VALUATION_ACCOUNTING_APPROACHES = [
@@ -333,16 +334,8 @@ export function writeValuationAccountingStore(
     updatedAt: new Date().toISOString(),
   });
   const raw = JSON.stringify(next);
-  try {
-    window.localStorage.setItem(valuationAccountingStorageKey(projectId), raw);
-    window.sessionStorage.setItem(valuationAccountingStorageKey(projectId), raw);
-    return true;
-  } catch {
-    try {
-      window.sessionStorage.setItem(valuationAccountingStorageKey(projectId), raw);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  // كتابة فاشلة تحذف النسخة القديمة بنفس المفتاح: لا نعتمد على نسخة قديمة بعدها
+  const persisted = writeStorageOrForget(window.localStorage, valuationAccountingStorageKey(projectId), raw);
+  const session = writeStorageOrForget(window.sessionStorage, valuationAccountingStorageKey(projectId), raw);
+  return persisted || session;
 }

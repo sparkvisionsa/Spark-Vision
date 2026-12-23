@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen } from "lucide-react";
 import { useAuthTracking } from "@/components/auth-tracking-provider";
 import { cn } from "@/lib/utils";
+import { useMvI18n } from "./mv-i18n";
 
 const Handbook = dynamic(() => import("./mv-handbook"), { ssr: false });
 // Also prevents repeated automatic opening when browser storage is unavailable.
@@ -32,6 +33,7 @@ function AccountHandbook({
   autoOpenAllowed: boolean;
   className?: string;
 }) {
+  const { t } = useMvI18n();
   const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -85,8 +87,8 @@ function AccountHandbook({
     <button
       ref={launcher}
       type="button"
-      title="كتيب استخدام نظام تقييم الآلات"
-      aria-label="فتح كتيب استخدام نظام تقييم الآلات"
+      title={t("common.handbookButtonTitle")}
+      aria-label={t("common.handbookButtonAria")}
       aria-haspopup="dialog"
       onClick={() => {
         seenThisVisit.add(userId);
@@ -99,7 +101,7 @@ function AccountHandbook({
       )}
     >
       <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>كتيب الاستخدام</span>
+      <span>{t("common.handbookButton")}</span>
     </button>
     {open && <Handbook
       open={open}

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
+import { mvDisplaySheetName } from "./mv-display-text";
 
 type AssetTypeCount = {
   vehicles: number;
@@ -447,7 +448,7 @@ export default function AssetImportPanel({
               >
                 <div>
                   <p className="truncate text-[12px] font-semibold text-slate-900" title={s.sheetName}>
-                    {s.sheetName}
+                    {mvDisplaySheetName(s.sheetName)}
                   </p>
                   <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
                     {t("import.panel.rowsColumns", {

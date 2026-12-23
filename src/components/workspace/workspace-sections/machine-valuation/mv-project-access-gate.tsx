@@ -9,6 +9,7 @@ import type { ResourceChange } from "@/components/support/realtime-provider";
 import { MvPageLoading } from "./mv-ui";
 import { useMvI18n } from "./mv-i18n";
 import { useMvLiveRefresh } from "./mv-realtime";
+import { handOffGatedProjectSummary } from "./mv-project-summary-loader";
 
 type AccessState = "checking" | "allowed" | "retry";
 
@@ -25,7 +26,7 @@ export function MvProjectAccessGate({
   children: ReactNode;
 }) {
   const { user, loading } = useAuthTracking();
-  const { t } = useMvI18n();
+  const { t, dir } = useMvI18n();
   const router = useRouter();
   const { toast } = useToast();
   const [state, setState] = useState<AccessState>("checking");
@@ -55,12 +56,21 @@ export function MvProjectAccessGate({
         );
         if (controller.signal.aborted) return;
         if (response.ok) {
+          // الشاشة تطلب الرد نفسه بعد السماح: يُسلَّم لها بدل طلب ثانٍ
+          const data = await response.json().catch(() => null);
+          if (controller.signal.aborted) return;
+          handOffGatedProjectSummary(projectId, data);
           setState("allowed");
           return;
         }
         // 401/403/404 intentionally share the same redirect: do not reveal
         // whether another company owns the project referenced by the URL.
-        router.replace("/machine-valuation/projects");
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          router.replace("/machine-valuation/projects");
+          return;
+        }
+        // 500/502/429…: a server hiccup is not a "no" — show the error with a retry.
+        setState("retry");
       } catch (error) {
         if (controller.signal.aborted) return;
         setState("retry");
@@ -103,10 +113,10 @@ export function MvProjectAccessGate({
 
   if (state === "retry") {
     return (
-      <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3" dir="rtl">
-        <p className="text-sm font-semibold text-slate-700">تعذر التحقق من صلاحية المشروع.</p>
+      <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3" dir={dir}>
+        <p className="text-sm font-semibold text-slate-700">{t("index.accessCheckFailed")}</p>
         <Button type="button" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-          إعادة المحاولة
+          {t("common.retry")}
         </Button>
       </div>
     );

@@ -1,6 +1,6 @@
 import { enqueueUpload, getUploads, subscribeUploads, uploadOwner } from "@/lib/mv-background-uploads";
 import { fetchPicAssetDetail } from "../mv-pic-asset-progressive-load";
-import { mvPicAssetImagesToPatchPayload } from "../mv-pic-asset-panel";
+import { mvPicAssetImagesRemovalPatch } from "../mv-pic-asset-panel";
 import type { PicAsset, PicAssetImage, PicAssetVoiceNote } from "../types";
 import type {
   AssetValuationDetail,
@@ -31,8 +31,17 @@ export function createAssetValuationRegistry(): AssetValuationRegistry {
 
 const api = (projectId: string, rest = "") => `/api/mv/projects/${encodeURIComponent(projectId)}${rest}`;
 
-export async function readResponseError(response: Response): Promise<string> {
+const SERVER_UNREACHABLE = "تعذّر الاتصال بالخادم. حاول مرة أخرى بعد قليل.";
+const REQUEST_TIMED_OUT = "انتهت مهلة الطلب. حاول مرة أخرى.";
+/** مهلة طلبات المحرّك؛ قراءة اللوحة وتحويل الصوت (ذكاء اصطناعي) أطول. */
+const ENGINE_REQUEST_TIMEOUT_MS = 60_000;
+const ENGINE_AI_REQUEST_TIMEOUT_MS = 180_000;
+
+export async function readResponseError(response: Response, tr: AvTranslate = (text) => text): Promise<string> {
   const text = await response.text().catch(() => "");
+  // صفحة HTML (مثل صفحة خطأ 502 من البوابة): رسالة عامة، لا نعرض الـ HTML
+  const contentType = response.headers.get("content-type") ?? "";
+  if (/text\/html/i.test(contentType) || /^\s*</.test(text)) return tr(SERVER_UNREACHABLE);
   try {
     const parsed = JSON.parse(text) as { message?: unknown; error?: unknown };
     const message = Array.isArray(parsed.message) ? parsed.message.join("، ") : parsed.message ?? parsed.error;
@@ -43,13 +52,31 @@ export async function readResponseError(response: Response): Promise<string> {
   return text.trim().slice(0, 200) || `HTTP ${response.status}`;
 }
 
-async function requestJson<T = unknown>(url: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "include",
-    ...init,
-    headers: init.body ? { "Content-Type": "application/json", ...(init.headers ?? {}) } : init.headers,
-  });
-  if (!response.ok) throw new Error(await readResponseError(response));
+/** مهلة الطلب إن كان المتصفح يدعم ‎AbortSignal.timeout‎ (المتصفحات الأقدم: بلا مهلة كما كان). */
+function timeoutSignal(timeoutMs: number | null): AbortSignal | undefined {
+  if (timeoutMs == null) return undefined;
+  return typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined;
+}
+
+async function requestJson<T = unknown>(
+  url: string,
+  init: RequestInit = {},
+  tr: AvTranslate = (text) => text,
+  timeoutMs: number | null = ENGINE_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      credentials: "include",
+      signal: timeoutSignal(timeoutMs),
+      ...init,
+      headers: init.body ? { "Content-Type": "application/json", ...(init.headers ?? {}) } : init.headers,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") throw new Error(tr(REQUEST_TIMED_OUT));
+    throw error;
+  }
+  if (!response.ok) throw new Error(await readResponseError(response, tr));
   return (await response.json().catch(() => null)) as T;
 }
 
@@ -190,6 +217,8 @@ export function createAssetValuationApi(options: {
 }) {
   const { projectId } = options;
   const tr: AvTranslate = options.tr ?? ((text) => text);
+  const call = <T = unknown>(url: string, init: RequestInit = {}, timeoutMs?: number | null) =>
+    requestJson<T>(url, init, tr, timeoutMs);
   const isNoFolder = (folder: string) => folder === NO_FOLDER || folder === options.noFolder;
   const reg = options.registry;
   const subUrl = (id: string, rest = "") => api(projectId, `/subprojects/${encodeURIComponent(id)}${rest}`);
@@ -228,11 +257,13 @@ export function createAssetValuationApi(options: {
   return {
     loadDetail,
 
+    // بلا مهلة في المتصفح: طلب أُلغي محليًا قد يكمل على الخادم ويصل بعد الحفظ التالي في طابور الأصل
+    // فيُحسب الاثنان على الأساس نفسه ويمسح القديمُ الجديد.
     saveAsset: (id: string, body: Record<string, unknown>) =>
-      requestJson(subUrl(id), { method: "PATCH", body: JSON.stringify(body) }),
+      call(subUrl(id), { method: "PATCH", body: JSON.stringify(body) }, null),
 
     saveSettings: (settings: Record<string, unknown>) =>
-      requestJson(api(projectId), { method: "PATCH", body: JSON.stringify({ assetValuationSettings: settings }) }),
+      call(api(projectId), { method: "PATCH", body: JSON.stringify({ assetValuationSettings: settings }) }),
 
     saveSelection: async (id: string, changes: Array<{ key: string; include: boolean }>) => {
       const byKey = reg().images.get(id);
@@ -246,7 +277,7 @@ export function createAssetValuationApi(options: {
         })
         .filter(Boolean);
       if (!selections.length) return null;
-      return requestJson(subUrl(id), { method: "PATCH", body: JSON.stringify({ imageReportSelections: selections }) });
+      return call(subUrl(id), { method: "PATCH", body: JSON.stringify({ imageReportSelections: selections }) });
     },
 
     /** يحذف الصورة من الأصل (تنتقل إلى سلة المحذوفات) ثم ملفها المرتبط — كما في تبويب الأصول. */
@@ -256,7 +287,7 @@ export function createAssetValuationApi(options: {
       const removed = current.find((image) => picImageKey(image) === key);
       if (!removed) return null;
       const remaining = current.filter((image) => image !== removed);
-      await requestJson(subUrl(id), { method: "PATCH", body: JSON.stringify({ images: mvPicAssetImagesToPatchPayload(remaining) }) });
+      await call(subUrl(id), { method: "PATCH", body: JSON.stringify(mvPicAssetImagesRemovalPatch(current, remaining)) });
       reg().images.get(id)?.delete(key);
       if ("fileId" in removed && removed.fileId) {
         await fetch(api(projectId, `/files/${encodeURIComponent(removed.fileId)}`), {
@@ -313,10 +344,10 @@ export function createAssetValuationApi(options: {
 
     readPlate: async (id: string, key: string, src?: string) => {
       const image = await plateImageForRead(src);
-      return requestJson<AssetValuationPlateRead>(subUrl(id, "/nameplate-ocr"), {
+      return call<AssetValuationPlateRead>(subUrl(id, "/nameplate-ocr"), {
         method: "POST",
         body: JSON.stringify(image ? { key, image } : { key }),
-      });
+      }, ENGINE_AI_REQUEST_TIMEOUT_MS);
     },
 
     /** يحوّل ملاحظة صوتية إلى نص: المقطع المحفوظ بمفتاحه، والمقطع المحلي (‎blob:‎) بصوته نفسه. */
@@ -328,10 +359,10 @@ export function createAssetValuationApi(options: {
         body.audio = await blobToDataUrl(blob);
         if (blob.type) body.mimeType = blob.type;
       }
-      return requestJson<AssetValuationVoiceTranscript>(subUrl(id, "/voice-transcribe"), {
+      return call<AssetValuationVoiceTranscript>(subUrl(id, "/voice-transcribe"), {
         method: "POST",
         body: JSON.stringify(body),
-      });
+      }, ENGINE_AI_REQUEST_TIMEOUT_MS);
     },
 
     updateAsset: async (id: string, change: { name?: string; folder?: string }) => {
@@ -344,7 +375,7 @@ export function createAssetValuationApi(options: {
         body.targetParentId = target;
       }
       if (!Object.keys(body).length) return null;
-      const result = await requestJson(subUrl(id), { method: "PATCH", body: JSON.stringify(body) });
+      const result = await call(subUrl(id), { method: "PATCH", body: JSON.stringify(body) });
       const meta = registry.assets.get(id);
       if (meta) {
         if (change.name) meta.name = change.name;
@@ -354,7 +385,7 @@ export function createAssetValuationApi(options: {
     },
 
     deleteAsset: async (id: string) => {
-      await requestJson(subUrl(id), { method: "DELETE" });
+      await call(subUrl(id), { method: "DELETE" });
       reg().assets.delete(id);
       return null;
     },
@@ -362,10 +393,11 @@ export function createAssetValuationApi(options: {
     createFolder: async (path: string) => {
       const registry = reg();
       if (!registry.photosRootId) throw new Error(tr("لا يوجد مجلد صور للمشروع بعد."));
-      const created = await requestJson<{ _id: string }>(api(projectId, "/subprojects"), {
+      // بلا مهلة: إعادة المحاولة بعد مهلة قد تُنشئ المجلد مرتين
+      const created = await call<{ _id: string }>(api(projectId, "/subprojects"), {
         method: "POST",
         body: JSON.stringify({ name: path, parent: registry.photosRootId, folderKind: "folder" }),
-      });
+      }, null);
       registry.folderIds.set(path, created._id);
       return null;
     },
@@ -374,10 +406,11 @@ export function createAssetValuationApi(options: {
       const registry = reg();
       const parent = isNoFolder(folder) ? registry.photosRootId : registry.folderIds.get(folder) ?? null;
       if (!parent) throw new Error(tr("المجلد غير موجود."));
-      const created = await requestJson<{ _id: string; name?: string; picAsset?: PicAsset | null }>(api(projectId, "/subprojects"), {
+      // بلا مهلة: إعادة المحاولة بعد مهلة قد تُنشئ الأصل مرتين
+      const created = await call<{ _id: string; name?: string; picAsset?: PicAsset | null }>(api(projectId, "/subprojects"), {
         method: "POST",
         body: JSON.stringify({ name, parent, folderKind: "asset" }),
-      });
+      }, null);
       if (!created.picAsset) throw new Error(tr("تعذّر إنشاء الأصل."));
       registry.assets.set(created._id, { picAssetId: created.picAsset._id, parentId: parent, name });
       return hostAssetFromPic(created._id, name, folder, created.picAsset);
@@ -389,7 +422,7 @@ export function createAssetValuationApi(options: {
       if (!id) throw new Error(tr("المجلد غير موجود."));
       const name = text.split(" / ").pop()!.trim();
       if (!name) throw new Error(tr("اكتب اسم المجلد."));
-      await requestJson(subUrl(id), { method: "PATCH", body: JSON.stringify({ name }) });
+      await call(subUrl(id), { method: "PATCH", body: JSON.stringify({ name }) });
       const cut = path.lastIndexOf(" / ");
       const nextPath = (cut >= 0 ? path.slice(0, cut + 3) : "") + name;
       for (const [key, value] of Array.from(registry.folderIds.entries())) {
@@ -405,7 +438,7 @@ export function createAssetValuationApi(options: {
       const registry = reg();
       const id = registry.folderIds.get(path);
       if (!id) throw new Error(tr("المجلد غير موجود."));
-      await requestJson(subUrl(id), { method: "DELETE" });
+      await call(subUrl(id), { method: "DELETE" });
       registry.folderIds.delete(path);
       return null;
     },

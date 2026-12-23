@@ -45,7 +45,7 @@ import {
 import type { Client as MachineClient } from "@/lib/types/clients";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
-import { numberToArabicRiyalWords } from "./mv-arabic-number-words";
+import { arabicRiyalWordsOverLimit, numberToArabicRiyalWords } from "./mv-arabic-number-words";
 import {
   normalizeReportTeam,
   reportTeamMemberFromOption,
@@ -54,6 +54,7 @@ import {
 import type { MvProject, MvProjectReportData, MvReportTeamMember } from "./types";
 import type { MvReportDataModel } from "./mv-report-data-models";
 import { projectSerialLabel } from "@/lib/mv-serial-numbering";
+import { useMvReportReferenceUsage } from "./use-mv-report-reference-usage";
 import {
   MvReportAddFieldModal,
   MvReportAddSectionModal,
@@ -155,11 +156,14 @@ function ReportField({
   children,
   invalid = false,
   hidden = false,
+  warning,
 }: {
   label: string;
   children: ReactNode;
   invalid?: boolean;
   hidden?: boolean;
+  /** تحذير لا يمنع الحفظ (مثل رقم تقرير مستخدم في مشروع آخر). */
+  warning?: string | null;
 }) {
   if (hidden) return null;
   return (
@@ -178,6 +182,8 @@ function ReportField({
       </span>
       {invalid ? (
         <span className="-mt-1 text-[10px] font-bold text-red-600">هذا الحقل مطلوب للتقرير النهائي</span>
+      ) : warning ? (
+        <span className="-mt-1 text-[10px] font-bold text-amber-700">{warning}</span>
       ) : null}
     </label>
   );
@@ -440,6 +446,8 @@ export function MvReportDataForm({
     count: MV_REPORT_CUSTOM_SECTION_LIMIT,
   });
   const setCustomFields = (next: MvReportCustomField[]) => onReportDataChange({ customFields: next });
+  const shownReportReference = reportData.reportReference?.trim() || projectSerialLabel(project) || "";
+  const reportReferenceUsage = useMvReportReferenceUsage(project._id, shownReportReference);
 
   useEffect(() => {
     // Re-entering a project or applying another report-data model must not
@@ -762,9 +770,9 @@ export function MvReportDataForm({
                 placeholder={t("reportData.fields.coverTitlePlaceholder")}
               />
             </ReportField>
-            <ReportField label={modelFieldLabel("reportReference", t("reportData.fields.reference"))} invalid={fieldInvalid("reportReference")} hidden={!showModelField("reportReference")}>
+            <ReportField label={modelFieldLabel("reportReference", t("reportData.fields.reference"))} invalid={fieldInvalid("reportReference")} hidden={!showModelField("reportReference")} warning={reportReferenceUsage > 0 ? t("reportData.fields.referenceUsedElsewhere", { count: reportReferenceUsage }) : null}>
               <Input
-                value={reportData.reportReference?.trim() || projectSerialLabel(project) || ""}
+                value={shownReportReference}
                 onChange={(event) => onReportDataChange({ reportReference: event.target.value })}
                 className={cn(inputClass, "text-left")}
                 dir="ltr"
@@ -1067,7 +1075,10 @@ export function MvReportDataForm({
             </ReportField>
             <ReportField label={modelFieldLabel("finalValueWords", t("reportData.finalValue.words"))} invalid={fieldInvalid("finalValueWords")} hidden={!showModelField("finalValueWords")}>
               <Input
-                value={reportData.finalValueWords ?? ""}
+                value={
+                  reportData.finalValueWords ||
+                  (arabicRiyalWordsOverLimit(finalValue) ? t("finalValueSync.wordsOverLimit") : "")
+                }
                 readOnly
                 className={cn(inputClass, "bg-emerald-50/80 font-extrabold text-emerald-900")}
               />

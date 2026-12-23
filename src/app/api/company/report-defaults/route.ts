@@ -5,7 +5,8 @@ import { mvBackendOriginForProxy } from "@/lib/mv-backend-origin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const FORWARD_HEADERS = ["cookie", "authorization", "content-type", "x-csrf-token", "x-request-id", "x-sv-client-id"] as const;
+// ‎if-none-match‎: الخادم يرد ‎304‎ بلا جسم إن لم تتغير الإعدادات (‎ETag‎).
+const FORWARD_HEADERS = ["cookie", "authorization", "content-type", "x-csrf-token", "x-request-id", "x-sv-client-id", "if-none-match", "user-agent"] as const;
 
 function collectSetCookieHeaders(upstream: Response): string[] {
   const anyHeaders = upstream.headers as unknown as { getSetCookie?: () => string[] };
@@ -32,12 +33,12 @@ async function proxyToNest(request: NextRequest) {
   });
 
   const outHeaders = new Headers();
-  for (const name of ["content-type", "content-disposition", "cache-control"] as const) {
+  for (const name of ["content-type", "content-disposition", "cache-control", "etag"] as const) {
     const v = upstream.headers.get(name);
     if (v) outHeaders.set(name, v);
   }
 
-  const res = new NextResponse(upstream.body, {
+  const res = new NextResponse(upstream.status === 304 ? null : upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers: outHeaders,

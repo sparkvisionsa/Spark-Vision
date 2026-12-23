@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { parseStrictLocalizedNumber } from "@/lib/normalize-arabic-search";
 import {
   buildPhotosRootAssetEntries,
   entryHasFullPicAssetMedia,
@@ -349,7 +350,7 @@ function EditableTextCell({
         />
       )}
       {saving ? (
-        <Loader2 className="pointer-events-none absolute left-1 top-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
+        <Loader2 className="pointer-events-none absolute end-1 top-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
       ) : null}
     </div>
   );
@@ -416,7 +417,7 @@ function AssetLocationSelectCell({
         ))}
       </datalist>
       {saving ? (
-        <Loader2 className="pointer-events-none absolute left-1 top-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
+        <Loader2 className="pointer-events-none absolute end-1 top-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
       ) : null}
     </div>
   );
@@ -465,7 +466,7 @@ function CatalogLabelSelectCell({
   }, [open]);
 
   return (
-    <div ref={wrapRef} className="relative mx-auto min-w-[160px] max-w-[240px] text-right">
+    <div ref={wrapRef} className="relative mx-auto min-w-[160px] max-w-[240px] text-start">
       <button
         type="button"
         disabled={saving}
@@ -483,7 +484,7 @@ function CatalogLabelSelectCell({
       {open ? (
         <div className="absolute z-40 mt-1 w-[min(18rem,70vw)] rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
           <div className="relative mb-1.5">
-            <Search className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -495,10 +496,10 @@ function CatalogLabelSelectCell({
           <div className="max-h-56 overflow-y-auto">
             <button
               type="button"
-              className="mb-1 w-full rounded-md px-2 py-1 text-right text-[11px] text-slate-400 hover:bg-slate-50"
+              className="mb-1 w-full rounded-md px-2 py-1 text-start text-[11px] text-slate-400 hover:bg-slate-50"
               onClick={() => {
                 setOpen(false);
-                if (value) void onSave("");
+                if (value) void onSave("").catch(() => undefined);
               }}
             >
               {notAvailable}
@@ -512,12 +513,12 @@ function CatalogLabelSelectCell({
                   type="button"
                   dir="auto"
                   className={cn(
-                    "flex w-full rounded-md px-2 py-1.5 text-right text-[12px] hover:bg-sky-50",
+                    "flex w-full rounded-md px-2 py-1.5 text-[12px] hover:bg-sky-50 rtl:text-right ltr:text-left",
                     label === value && "bg-sky-50 font-semibold text-sky-800",
                   )}
                   onClick={() => {
                     setOpen(false);
-                    if (label !== value) void onSave(label);
+                    if (label !== value) void onSave(label).catch(() => undefined);
                   }}
                 >
                   {label}
@@ -1222,7 +1223,7 @@ function AssetPathFilterSelect({
         </div>
         <div className="shrink-0 border-b border-slate-100 p-1.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -1267,7 +1268,7 @@ function AssetPathFilterSelect({
                     setOpen(false);
                   }}
                   className={cn(
-                    "flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-right text-[12px] hover:bg-sky-50",
+                    "flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-[12px] hover:bg-sky-50 rtl:text-right ltr:text-left",
                     checked && "bg-sky-50 font-semibold text-sky-900",
                   )}
                 >
@@ -2169,7 +2170,7 @@ function AssetThumbnailCell({
         className="h-full w-full object-cover transition group-hover/thumb:scale-105"
       />
       {imageCount > 1 ? (
-        <span className="absolute bottom-0 left-0 rounded-tr-md bg-black/65 px-1 py-0.5 text-[9px] font-bold tabular-nums text-white">
+        <span className="absolute bottom-0 end-0 rounded-ss-md bg-black/65 px-1 py-0.5 text-[9px] font-bold tabular-nums text-white">
           {ctx.numberFormatter.format(imageCount)}
         </span>
       ) : null}
@@ -2581,9 +2582,12 @@ export function MvAssetDataTableModal({
             : field === "manufactureYear" || field === "kilometersDriven"
               ? {
                   [field]: trimmed
-                    ? Number.isFinite(Number(trimmed.replace(/,/g, "")))
-                      ? Number(trimmed.replace(/,/g, ""))
-                      : trimmed
+                    ? /[٠-٩۰-۹٫٬]/.test(trimmed)
+                      ? // «٢٠١٩» و«١٢٬٥٠٠» بأرقام عربية أو فارسية تُرسل أرقامًا
+                        parseStrictLocalizedNumber(trimmed) ?? trimmed
+                      : Number.isFinite(Number(trimmed.replace(/,/g, "")))
+                        ? Number(trimmed.replace(/,/g, ""))
+                        : trimmed
                     : null,
                 }
               : { [field]: trimmed || null };
@@ -2606,6 +2610,8 @@ export function MvAssetDataTableModal({
           title: t("projects.assetTable.saveFailedTitle"),
           description: e instanceof Error ? e.message : t("projects.assetTable.saveFailed"),
         });
+        // الخلية ترجع لقيمتها الأصلية بدل أن تبقى بقيمة لم تُحفظ
+        throw e;
       } finally {
         setSavingCell(null);
       }
@@ -2684,7 +2690,7 @@ export function MvAssetDataTableModal({
               dir="rtl"
               onChange={(e) => {
                 const next = e.target.value;
-                void saveAssetField(row, "condition", next);
+                void saveAssetField(row, "condition", next).catch(() => undefined);
               }}
               className="w-full rounded-md border border-transparent bg-white/80 px-2 py-1 text-[12px] text-slate-800 shadow-sm transition hover:border-slate-200 focus:border-sky-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-100 disabled:opacity-60"
             >
@@ -2697,7 +2703,7 @@ export function MvAssetDataTableModal({
               ))}
             </select>
             {saving ? (
-              <Loader2 className="pointer-events-none absolute left-1 top-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
+              <Loader2 className="pointer-events-none absolute end-1 top-1.5 h-3.5 w-3.5 animate-spin text-sky-500" />
             ) : null}
           </div>
         );
@@ -3182,7 +3188,7 @@ export function MvAssetDataTableModal({
         </button>
 
         <div className="relative z-30 max-h-[45dvh] shrink-0 overflow-y-auto overscroll-contain bg-gradient-to-bl from-[#0C447C] via-[#0c4a8a] to-slate-900 px-2.5 py-2 pe-24 text-white sm:max-h-none sm:overflow-visible sm:px-4 sm:py-2.5 sm:pe-24">
-          <div className="pointer-events-none absolute -left-16 -top-12 h-40 w-40 rounded-full bg-sky-400/20 blur-3xl" />
+          <div className="pointer-events-none absolute -end-16 -top-12 h-40 w-40 rounded-full bg-sky-400/20 blur-3xl" />
           <div className="relative flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
@@ -3234,7 +3240,7 @@ export function MvAssetDataTableModal({
                 t={t}
               />
               <div className="relative min-w-0 sm:col-auto">
-                <Search className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/60" />
+                <Search className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/60" />
                 <Input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -3247,7 +3253,7 @@ export function MvAssetDataTableModal({
                     type="button"
                     aria-label={t("projects.assetTable.clearSearch")}
                     onClick={() => setQuery("")}
-                    className="absolute left-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white"
+                    className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -3518,7 +3524,7 @@ export function MvAssetDataTableModal({
                               "sticky z-20 bg-white shadow-[1px_0_0_0_rgb(226,232,240),-8px_0_16px_-14px_rgb(15,23,42)] group-hover:bg-sky-50",
                             isFirst && !isPinnedImage && "font-bold tabular-nums text-slate-500",
                             (isLable || isAssetType || isCategory) && "font-semibold text-slate-900",
-                            isParentPath && "text-right text-[11px] leading-relaxed",
+                            isParentPath && "text-start text-[11px] leading-relaxed",
                             isQuantity && "font-medium tabular-nums text-slate-900",
                             textValue === tableCtx.notAvailable && !isFirst && col.key !== "preview" && "text-slate-400",
                           )}
@@ -3548,7 +3554,7 @@ export function MvAssetDataTableModal({
                             <div
                               className={cn(
                                 "mx-auto max-w-[420px] whitespace-pre-wrap break-words",
-                                isParentPath && "text-right",
+                                isParentPath && "rtl:text-right ltr:text-left",
                               )}
                               dir={isParentPath ? "auto" : "auto"}
                             >
@@ -3676,7 +3682,7 @@ export function MvAssetDataTableModal({
           <div className="absolute inset-0 z-[65] flex items-center justify-center overflow-y-auto bg-slate-950/55 p-3 backdrop-blur-md sm:p-4">
             <div className="relative my-auto w-full max-w-xl overflow-hidden rounded-2xl border border-white/15 bg-white shadow-[0_30px_80px_-24px_rgba(12,68,124,0.55)] sm:rounded-[28px]">
               <div className="relative overflow-hidden bg-gradient-to-bl from-[#0C447C] via-[#0c4a8a] to-slate-900 px-4 py-4 text-white sm:px-6 sm:py-5">
-                <div className="pointer-events-none absolute -left-10 -top-10 h-32 w-32 rounded-full bg-sky-400/25 blur-3xl" />
+                <div className="pointer-events-none absolute -end-10 -top-10 h-32 w-32 rounded-full bg-sky-400/25 blur-3xl" />
                 <p className="relative text-[9px] font-semibold uppercase tracking-[0.22em] text-white/55">
                   Spark Vision
                 </p>
@@ -3756,8 +3762,8 @@ export function MvAssetDataTableModal({
           <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-md">
             <div className="relative w-full max-w-xl overflow-hidden rounded-[28px] border border-white/15 bg-white shadow-[0_30px_80px_-24px_rgba(12,68,124,0.55)]">
               <div className="relative overflow-hidden bg-gradient-to-bl from-[#0C447C] via-[#0c4a8a] to-slate-900 px-6 py-5 text-white">
-                <div className="pointer-events-none absolute -left-10 -top-10 h-32 w-32 rounded-full bg-sky-400/25 blur-3xl" />
-                <div className="pointer-events-none absolute -bottom-8 right-6 h-24 w-24 rounded-full bg-emerald-300/20 blur-2xl" />
+                <div className="pointer-events-none absolute -end-10 -top-10 h-32 w-32 rounded-full bg-sky-400/25 blur-3xl" />
+                <div className="pointer-events-none absolute -bottom-8 start-6 h-24 w-24 rounded-full bg-emerald-300/20 blur-2xl" />
                 <p className="relative text-[10px] font-semibold uppercase tracking-[0.22em] text-white/55">
                   Spark Vision
                 </p>

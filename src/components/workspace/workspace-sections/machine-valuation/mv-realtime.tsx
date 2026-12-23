@@ -52,6 +52,7 @@ export function invalidateMvCachesForChange(change: ResourceChange) {
   if (change.resource === "organization" || change.resource === "company") {
     // Signatories and report-data models come from the company settings.
     invalidateMvApiCache("machine-valuation:report-preparers");
+    invalidateMvApiCache("machine-valuation:report-data-models");
     return;
   }
   if (change.resource !== "mv" && change.resource !== "assets") return;

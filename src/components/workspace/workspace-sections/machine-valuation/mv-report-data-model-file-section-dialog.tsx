@@ -125,7 +125,7 @@ export function MvReportDataModelFileSectionDialog({
         allExtractedFields.some((field) => /^(?:النص المستخرج|extracted text)$/iu.test((field.label ?? "").trim()));
       if (fallbackOnly) {
         setFields([]);
-        throw new Error("لم يكتمل التحليل الذكي للملف، لذلك لم يتم إنشاء قسم ناقص. أعد المحاولة بعد التأكد من تشغيل GEMINI_API_KEY في الخادم.");
+        throw new Error("لم يكتمل التحليل الذكي للملف، لذلك لم يتم إنشاء قسم غير مكتمل. أعد المحاولة بعد التأكد من تشغيل GEMINI_API_KEY في الخادم.");
       }
       const seen = new Set<string>();
       const nextFields = allExtractedFields

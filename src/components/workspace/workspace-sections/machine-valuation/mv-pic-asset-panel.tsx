@@ -219,6 +219,48 @@ export function mvPicAssetImagesToReportSelectionPayload(images: PicAssetImage[]
   return selections;
 }
 
+/**
+ * مثل ‎mvPicAssetImagesToReportSelectionPayload‎ لكن للصور التي تغيّرت حالتها فقط (‎previous[i]‎ ← ‎next[i]‎):
+ * الخادم يطبّق الاختيار على الصور المرسلة وحدها، فلا يُمسح اختيار عُمل في اللحظة نفسها من مكان آخر.
+ */
+export function mvPicAssetChangedReportSelectionPayload(
+  previous: readonly PicAssetImage[],
+  next: readonly PicAssetImage[],
+): unknown[] {
+  const includeOf = (image: PicAssetImage | undefined) => {
+    const value = (image as { includeInReport?: unknown } | undefined)?.includeInReport;
+    return typeof value === "boolean" ? value : undefined;
+  };
+  const changed = next.filter((image, index) => image !== previous[index] && includeOf(image) !== includeOf(previous[index]));
+  return mvPicAssetImagesToReportSelectionPayload(changed);
+}
+
+/**
+ * جسم طلب حذف صور من أصل: ‎removeImages‎ بمفاتيح الصور المحذوفة فقط (حذف ذري على الخادم، فلا تضيع صورة
+ * رُفعت من تبويب آخر في اللحظة نفسها). صورة بلا مفتاح: القائمة كاملة كما كان.
+ */
+/** مفتاح الصورة الذي يحذف به الخادم (‎removeImages‎): ‎fileId‎، أو ‎_id/url‎ للصورة الخارجية. */
+export function mvPicAssetImageRemovalKey(im: PicAssetImage): string {
+  if ("fileId" in im && im.fileId) return String(im.fileId);
+  if (isExternalPicImage(im) && (im._id || im.url)) return String(im._id || im.url);
+  return "";
+}
+
+export function mvPicAssetImagesRemovalPatch(
+  current: readonly PicAssetImage[],
+  remaining: readonly PicAssetImage[],
+): Record<string, unknown> {
+  const kept = new Set(remaining);
+  const removed = current.filter((im) => !kept.has(im));
+  const keys = removed.flatMap((im) => {
+    const key = mvPicAssetImageRemovalKey(im);
+    return key ? [key] : [];
+  });
+  return keys.length > 0 && keys.length === removed.length
+    ? { removeImages: keys }
+    : { images: mvPicAssetImagesToPatchPayload([...remaining]) };
+}
+
 export async function patchMvSubprojectPicAsset(
   projectId: string,
   subProjectId: string,
@@ -277,7 +319,8 @@ export function MvPicAssetPanel({
   const [working, setWorking] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [lightbox, setLightbox] = useState<number | null>(null);
-  const [deleteIdx, setDeleteIdx] = useState<number | null>(null);
+  /** الصورة نفسها وقت فتح نافذة التأكيد (لا ترتيبها: قد تتغيّر القائمة من تبويب آخر قبل التأكيد). */
+  const [deleteTarget, setDeleteTarget] = useState<PicAssetImage | null>(null);
   const dragFrom = useRef<number | null>(null);
 
   const images = asset.images ?? [];
@@ -295,7 +338,10 @@ export function MvPicAssetPanel({
   const slideElementId = useCallback((idx: number) => `${lightboxIdPrefix}-s-${idx}`, [lightboxIdPrefix]);
 
   const persistImages = useCallback(
-    async (nextImages: PicAssetImage[], options?: { silent?: boolean }) => {
+    async (
+      nextImages: PicAssetImage[],
+      options?: { silent?: boolean; body?: Record<string, unknown> },
+    ) => {
       const silent = options?.silent === true;
       const before: PicAsset = {
         ...asset,
@@ -311,9 +357,11 @@ export function MvPicAssetPanel({
         setWorking(true);
       }
       try {
-        const updated = await patchMvSubprojectPicAsset(projectId, subProjectId, {
-          images: mvPicAssetImagesToPatchPayload(nextImages),
-        });
+        const updated = await patchMvSubprojectPicAsset(
+          projectId,
+          subProjectId,
+          options?.body ?? { images: mvPicAssetImagesToPatchPayload(nextImages) },
+        );
         onPatched(updated);
         if (!silent) {
           toast({ title: t("common.save.saved"), description: t("assetImages.picPanel.savedImages") });
@@ -335,12 +383,20 @@ export function MvPicAssetPanel({
   );
 
   const handleDeleteConfirm = useCallback(async () => {
-    if (deleteIdx == null) return;
-    const i = deleteIdx;
-    setDeleteIdx(null);
-    const next = images.filter((_, idx) => idx !== i);
-    await persistImages(next);
-  }, [deleteIdx, images, persistImages]);
+    if (deleteTarget == null) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    const key = mvPicAssetImageRemovalKey(target);
+    if (key) {
+      // حذف ذري بالمفتاح: الخادم يسحب هذه الصورة وحدها، فلا تضيع صورة أُضيفت من تبويب آخر.
+      const next = images.filter((im) => mvPicAssetImageRemovalKey(im) !== key);
+      await persistImages(next, { body: { removeImages: [key] } });
+      return;
+    }
+    if (!images.includes(target)) return;
+    const next = images.filter((im) => im !== target);
+    await persistImages(next, { body: mvPicAssetImagesRemovalPatch(images, next) });
+  }, [deleteTarget, images, persistImages]);
 
   const onDragStart = (idx: number) => {
     dragFrom.current = idx;
@@ -509,7 +565,7 @@ export function MvPicAssetPanel({
                     <DropdownMenuContent align="end" className="w-40" onCloseAutoFocus={(e) => e.preventDefault()}>
                       <DropdownMenuItem
                         className="cursor-pointer text-red-600 focus:text-red-600"
-                        onSelect={() => setDeleteIdx(idx)}
+                        onSelect={() => setDeleteTarget(im)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         {t("common.delete")}
@@ -780,7 +836,7 @@ export function MvPicAssetPanel({
       })()
       ) : null}
 
-      <AlertDialog open={deleteIdx != null} onOpenChange={(o) => !o && setDeleteIdx(null)}>
+      <AlertDialog open={deleteTarget != null} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent dir={dir}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("assetImages.picPanel.deleteImageTitle")}</AlertDialogTitle>

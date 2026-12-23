@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheckBig,
+  ClipboardCheck,
   Calculator,
   Copy,
   FileCheck2,
@@ -44,6 +45,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { writeProjectSummaryCache } from "./mv-project-summary-loader";
+import { mvProjectReportNumber } from "./mv-project-report-number";
 import { useMvLiveRefresh } from "./mv-realtime";
 import {
   Select,
@@ -92,9 +94,11 @@ import {
   mvLocationSelectionSummary,
 } from "./mv-location-multi-select";
 import { MvEmptyState, MvErrorState, MvTopBar } from "./mv-ui";
-import { MvApiError, invalidateMvApiCache, mvErrorMessage, mvFetchJson } from "./mv-api-client";
+import { MvApiError, invalidateMvApiCache, mvErrorMessage, mvFetchJson, newIdempotencyKey } from "./mv-api-client";
+import { loadMvCompanyReportDefaults, loadMvReportDataModelsOnly } from "./mv-company-report-defaults";
 import { duplicateMvProject } from "./mv-report-data-clone";
 import { MvBusyPercentOverlay } from "./mv-busy-percent-overlay";
+import { normalizeArabicSearch } from "@/lib/normalize-arabic-search";
 import { useMvBusyPercent } from "./use-mv-busy-percent";
 import {
   MvColorPill,
@@ -128,12 +132,15 @@ import {
 import { applyReportDataModel } from "./mv-report-data-model-apply";
 import styles from "./mv-projects-dashboard.module.css";
 import { projectAssetFolderCount, projectProgressPctFromProject } from "./mv-simple-project-progress";
+import { useOpenMvTaqeem } from "./mv-taqeem-modal";
+import { MV_TAQEEM_STATUS_COLORS, MV_TAQEEM_STATUSES } from "./mv-taqeem-status";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
 import {
   clearMvProjectsViewState,
   MV_PROJECTS_PAGE_SIZES,
   readMvProjectsViewState,
   writeMvProjectsViewState,
+  type MvProjectsTaqeemFilter,
   type MvProjectsPageSize,
 } from "./mv-projects-view-state";
 import { downloadMergedReportFiles } from "@/lib/mv-word-template";
@@ -147,6 +154,11 @@ type ContactDialogTab = "locations" | "inspectors";
 
 function createNumberFormatter(isArabic: boolean) {
   return new Intl.NumberFormat(isArabic ? "ar-SA" : "en-US");
+}
+
+/** النسبة بلغة الواجهة (نفس نظام الأرقام): علامة النسبة في موضعها الصحيح بالعربية والإنجليزية. */
+function createPercentFormatter(isArabic: boolean) {
+  return new Intl.NumberFormat(isArabic ? "ar-SA" : "en-US", { style: "percent", maximumFractionDigits: 0 });
 }
 
 const normalizeWorkflowStatus = normalizeMvWorkflowStatus;
@@ -565,7 +577,7 @@ function ProjectActionsMenu({
           <MoreHorizontal className="h-3.5 w-3.5" aria-hidden />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 text-right">
+      <DropdownMenuContent align="end" className="w-56 text-start">
         {can("project_workflow.assign") ? <DropdownMenuItem className="cursor-pointer gap-2 text-[13px]" onSelect={() => onOpenLocations(project)}>
           <MapPinned className="h-4 w-4 shrink-0 text-emerald-600" />
           {t("projects.actions.locationsInspectors")}
@@ -923,7 +935,7 @@ function ProjectInspectorMultiSelect({
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="z-[980] w-72 text-right">
+      <DropdownMenuContent align="end" className="z-[980] w-72 text-start">
         <DropdownMenuLabel className="px-2 py-1.5 text-[12px] text-slate-500">{t("projects.inspector.label")}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {inspectors.length > 0 ? (
@@ -1059,12 +1071,12 @@ function SystemInspectorSearchDialog({
 
         <div className="grid shrink-0 gap-2 border-b border-slate-100 bg-slate-50 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_180px]">
           <div className="relative min-w-0">
-            <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t("projects.inspector.freelance.searchPlaceholder")}
-              className="h-10 rounded-lg border-slate-200 bg-white pr-9 text-right text-[12px] font-semibold"
+              className="h-10 rounded-lg border-slate-200 bg-white ps-9 text-start text-[12px] font-semibold"
             />
           </div>
           <Select
@@ -1098,16 +1110,16 @@ function SystemInspectorSearchDialog({
               {t("projects.inspector.freelance.noResults")}
             </div>
           ) : (
-            <table className="min-w-[900px] w-full text-right text-[12px]">
+            <table className="min-w-[900px] w-full text-start text-[12px]">
               <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] font-black text-slate-500">
                 <tr className="border-b border-slate-200">
-                  <th className="px-3 py-2 text-right">{t("projects.inspector.freelance.colName")}</th>
-                  <th className="px-3 py-2 text-right">{t("projects.inspector.freelance.colPhone")}</th>
-                  <th className="px-3 py-2 text-right">{t("projects.inspector.freelance.colCities")}</th>
+                  <th className="px-3 py-2 text-start">{t("projects.inspector.freelance.colName")}</th>
+                  <th className="px-3 py-2 text-start">{t("projects.inspector.freelance.colPhone")}</th>
+                  <th className="px-3 py-2 text-start">{t("projects.inspector.freelance.colCities")}</th>
                   <th className="px-3 py-2 text-center">{t("projects.inspector.freelance.colTasks")}</th>
                   <th className="px-3 py-2 text-center">{t("projects.inspector.freelance.colInProgress")}</th>
                   <th className="px-3 py-2 text-center">{t("projects.inspector.freelance.colRating")}</th>
-                  <th className="px-3 py-2 text-right">{t("projects.inspector.freelance.colStatus")}</th>
+                  <th className="px-3 py-2 text-start">{t("projects.inspector.freelance.colStatus")}</th>
                   <th className="px-3 py-2 text-center">{t("projects.inspector.freelance.colSelect")}</th>
                 </tr>
               </thead>
@@ -1478,7 +1490,7 @@ export default function MvProjectsDashboard() {
   const { t, isArabic, dir } = useMvI18n();
   const numberFormatter = useMemo(() => createNumberFormatter(isArabic), [isArabic]);
   const notAvailable = t("common.notAvailable");
-  const percentSuffix = isArabic ? "٪" : "%";
+  const percentFormatter = useMemo(() => createPercentFormatter(isArabic), [isArabic]);
   const { navigate } = useMvInPageNavigation();
   const { toast } = useToast();
   const { user, csrfToken, loading: authLoading } = useAuthTracking();
@@ -1493,6 +1505,8 @@ export default function MvProjectsDashboard() {
   const [creating, setCreating] = useState(false);
   /** يمنع إنشاء مشروعين بضغطتين سريعتين قبل أن تتحدث الحالة. */
   const creatingRef = useRef(false);
+  /** مفتاح عدم التكرار لنفس بيانات الإنشاء: «حاول مرة أخرى» بعد انتهاء المهلة لا ينشئ مشروعًا ثانيًا. */
+  const createKeyRef = useRef<{ key: string; sig: string } | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [companyOptions, setCompanyOptions] = useState<CompanyOptionRow[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState("");
@@ -1503,6 +1517,8 @@ export default function MvProjectsDashboard() {
     isMvStageCardKey(initialViewState.stageCard) ? initialViewState.stageCard : null,
   );
   const [projectTypeFilter, setProjectTypeFilter] = useState(initialViewState.projectType);
+  const openTaqeem = useOpenMvTaqeem();
+  const [taqeemFilter, setTaqeemFilter] = useState<MvProjectsTaqeemFilter>(initialViewState.taqeemFilter);
   const [reportDataModels, setReportDataModels] = useState<MvReportDataModel[]>([]);
   /** نماذج بيانات التقرير وصلت (أو تعذّر جلبها فبقي النموذج الافتراضي) — يلزم لاختيار نموذج المشروع الجديد. */
   const [reportDataModelsLoaded, setReportDataModelsLoaded] = useState(false);
@@ -1536,7 +1552,10 @@ export default function MvProjectsDashboard() {
   const [workflowStatusOptions, setWorkflowStatusOptions] = useState<MvProjectWorkflowStatusOption[]>(
     getWorkflowStatusOptions(),
   );
-  const [workflowStatusSavingId, setWorkflowStatusSavingId] = useState<string | null>(null);
+  /** عدد التعديلات السريعة الجارية؛ التحديث الحي يتوقف ما دام فيه حفظ شغال. */
+  const [workflowStatusSavingCount, setWorkflowStatusSavingCount] = useState(0);
+  /** طابور لكل مشروع: تعديلات نفس المشروع تُرسل بالترتيب، والمشاريع المختلفة تُحفظ معًا. */
+  const workflowStatusQueuesRef = useRef(new Map<string, Promise<unknown>>());
   contactProjectRef.current = contactDataProject;
 
   /**
@@ -1624,7 +1643,7 @@ export default function MvProjectsDashboard() {
     {
       includeSelf: true,
       minIntervalMs: 1500,
-      paused: workflowStatusSavingId !== null,
+      paused: workflowStatusSavingCount > 0,
       enabled: Boolean(user) && !authLoading,
     },
   );
@@ -1668,12 +1687,11 @@ export default function MvProjectsDashboard() {
       sortRecentlyWorked,
       stageCard,
       projectType: projectTypeFilter,
+      taqeemFilter,
     });
-  }, [currentPage, pageSize, projectQuery, sortRecentlyWorked, statusFilter, stageCard, projectTypeFilter]);
+  }, [currentPage, pageSize, projectQuery, sortRecentlyWorked, statusFilter, stageCard, projectTypeFilter, taqeemFilter]);
 
-  useEffect(() => {
-    prefetchMvLocationCatalog();
-  }, []);
+  // المناطق والمدن تُحمَّل عند الحاجة فقط (نافذة بيانات المشروع/المواقع)، لا مع فتح اللوحة.
 
   useEffect(() => {
     let cancelled = false;
@@ -1704,22 +1722,15 @@ export default function MvProjectsDashboard() {
    */
   const loadReportDataModels = useCallback(
     () =>
-      mvFetchJson<{ reportDefaults?: { reportDataModels?: unknown } }>(
-        "/api/company/report-defaults",
-        {},
-        {
-          cacheKey: "machine-valuation:report-preparers",
-          cacheTtlMs: 30_000,
-          retries: 1,
-          timeoutMs: 12_000,
-          trackLoading: false,
-        },
-      ).then((data) => normalizeReportDataModels(data?.reportDefaults?.reportDataModels)),
+      loadMvCompanyReportDefaults<{ reportDefaults?: { reportDataModels?: unknown } }>()
+        .then((data) => normalizeReportDataModels(data?.reportDefaults?.reportDataModels)),
     [],
   );
+  // فتح اللوحة: أسماء الأنواع فقط (لا إعدادات التقرير الكاملة وتواقيعها). الكاملة عند فتح «مشروع جديد».
   useEffect(() => {
     let cancelled = false;
-    loadReportDataModels()
+    loadMvReportDataModelsOnly<{ reportDefaults?: { reportDataModels?: unknown } }>()
+      .then((data) => normalizeReportDataModels(data?.reportDefaults?.reportDataModels))
       .then((models) => {
         if (!cancelled) setReportDataModels(models);
       })
@@ -1732,7 +1743,7 @@ export default function MvProjectsDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [loadReportDataModels]);
+  }, []);
   /** نماذج الاختيار في «مشروع جديد»: إن تعذّر الجلب يبقى النموذج الافتراضي للنظام. */
   const createModels = useMemo(
     () => (reportDataModels.length ? reportDataModels : reportDataModelsLoaded ? normalizeReportDataModels(null) : []),
@@ -1824,15 +1835,23 @@ export default function MvProjectsDashboard() {
   }, [visibleProjects, t, numberFormatter]);
 
   const filteredProjects = useMemo(() => {
-    const normalizedQuery = projectQuery.trim().toLocaleLowerCase();
+    // أ/إ/آ = ا، ة = ه، ى = ي، بلا تشكيل، و«٣٥» = «35»
+    const normalizedQuery = normalizeArabicSearch(projectQuery);
 
     const next = visibleProjects.filter((project) => {
       if (normalizedQuery) {
-        const nameMatch = project.name.toLocaleLowerCase().includes(normalizedQuery);
+        const nameMatch = normalizeArabicSearch(project.name).includes(normalizedQuery);
         const displayNumber = typeof project.displayNumber === "number" && Number.isFinite(project.displayNumber)
           ? String(project.displayNumber) : "";
-        const referenceNumber = project.referenceNumber?.trim().toLocaleLowerCase() ?? "";
-        if (!nameMatch && !displayNumber.includes(normalizedQuery) && !referenceNumber.includes(normalizedQuery)) {
+        // الرقم المعروض في عمود «الرقم المرجعي» (رقم التقرير)، ورقم المشروع القديم حتى لا يضيع البحث به
+        const reportNumber = normalizeArabicSearch(mvProjectReportNumber(project));
+        const referenceNumber = normalizeArabicSearch(project.referenceNumber);
+        if (
+          !nameMatch &&
+          !displayNumber.includes(normalizedQuery) &&
+          !reportNumber.includes(normalizedQuery) &&
+          !referenceNumber.includes(normalizedQuery)
+        ) {
           return false;
         }
       }
@@ -1845,6 +1864,8 @@ export default function MvProjectsDashboard() {
 
       if (projectTypeFilter !== "all" && mvProjectTypeId(project) !== projectTypeFilter) return false;
 
+      if (taqeemFilter !== "all" && (project.taqeem?.status ?? "none") !== taqeemFilter) return false;
+
       return true;
     });
 
@@ -1855,7 +1876,7 @@ export default function MvProjectsDashboard() {
       if (delta !== 0) return delta;
       return b._id.localeCompare(a._id);
     });
-  }, [projectQuery, sortRecentlyWorked, statusFilter, stageCard, projectTypeFilter, visibleProjects]);
+  }, [projectQuery, sortRecentlyWorked, statusFilter, stageCard, projectTypeFilter, taqeemFilter, visibleProjects]);
 
   const projectTypeCount = useCallback(
     (typeId: string) => visibleProjects.filter((project) => mvProjectTypeId(project) === typeId).length,
@@ -1890,6 +1911,7 @@ export default function MvProjectsDashboard() {
     }
     if (creatingRef.current) return;
     let networkFailed = false;
+    let serverMessage = "";
     try {
       creatingRef.current = true;
       setCreating(true);
@@ -1918,10 +1940,12 @@ export default function MvProjectsDashboard() {
         payload.companyId = cid;
       }
       setCreateError(null);
+      const createSig = JSON.stringify(payload);
+      if (createKeyRef.current?.sig !== createSig) createKeyRef.current = { key: newIdempotencyKey(), sig: createSig };
       // شبكة متوقفة لا تُبقي النافذة معلّقة بلا نهاية: بعد مهلة تظهر رسالة واضحة بدل مؤشر دائم.
       const response = await fetch("/api/mv/projects", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": createKeyRef.current.key },
         credentials: "include",
         body: JSON.stringify(payload),
         signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(45_000) : undefined,
@@ -1930,9 +1954,13 @@ export default function MvProjectsDashboard() {
         throw error;
       });
       if (!response.ok) {
+        const failure = (await response.json().catch(() => null)) as { message?: string | string[] } | null;
+        const message = Array.isArray(failure?.message) ? failure?.message[0] : failure?.message;
+        serverMessage = typeof message === "string" ? message.trim() : "";
         throw new Error();
       }
       const raw = (await response.json()) as MvProject;
+      createKeyRef.current = null;
       // ما يعرضه المشروع فورًا: النموذج المختار بحقوله فوق ما أعاده الخادم (والرقم المرجعي من الخادم).
       const created: MvProject = {
         ...raw,
@@ -1975,7 +2003,9 @@ export default function MvProjectsDashboard() {
       navigate(`/machine-valuation/${created._id}/workflow/report-data`);
     } catch {
       // الرسالة داخل النافذة (مع بقاء الاسم والنموذج) حتى يحاول المستخدم مرة أخرى بضغطة واحدة.
-      setCreateError(networkFailed ? t("projects.create.failedRetry") : t("errors.projects.createFailed"));
+      setCreateError(
+        networkFailed ? t("projects.create.failedRetry") : serverMessage || t("errors.projects.createFailed"),
+      );
     } finally {
       creatingRef.current = false;
       setCreating(false);
@@ -2190,44 +2220,52 @@ export default function MvProjectsDashboard() {
       body: Record<string, unknown>,
       localPatch: (project: MvProject, server: MvProject | undefined) => Partial<MvProject>,
       messages: { success: string; failure: string },
-    ) => {
-      if (workflowStatusSavingId) return false;
-      setWorkflowStatusSavingId(projectId);
-      try {
-        const response = await fetch(`/api/mv/projects/${projectId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify(body),
-        });
-        if (!response.ok) throw new Error();
-        const raw = (await response.json().catch(() => null)) as { project?: MvProject } | null;
-        const updatedProject = raw?.project;
-        invalidateMvApiCache("projects:");
-        setProjects((prev) => {
-          const next = prev.map((project) =>
-            project._id === projectId
-              ? {
-                  ...project,
-                  ...(updatedProject ?? {}),
-                  ...localPatch(project, updatedProject),
-                  updatedAt: updatedProject?.updatedAt ?? new Date().toISOString(),
-                }
-              : project,
-          );
-          writeMvProjectsSessionCache(next);
-          return next;
-        });
-        toast({ description: messages.success });
-        return true;
-      } catch {
-        toast({ variant: "destructive", description: messages.failure });
-        return false;
-      } finally {
-        setWorkflowStatusSavingId(null);
-      }
+    ): Promise<boolean> => {
+      const queues = workflowStatusQueuesRef.current;
+      const previous = queues.get(projectId) ?? Promise.resolve();
+      setWorkflowStatusSavingCount((count) => count + 1);
+      const run = previous.then(async () => {
+        try {
+          const response = await fetch(`/api/mv/projects/${projectId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) throw new Error();
+          const raw = (await response.json().catch(() => null)) as { project?: MvProject } | null;
+          const updatedProject = raw?.project;
+          invalidateMvApiCache("projects:");
+          setProjects((prev) => {
+            const next = prev.map((project) =>
+              project._id === projectId
+                ? {
+                    ...project,
+                    ...(updatedProject ?? {}),
+                    ...localPatch(project, updatedProject),
+                    updatedAt: updatedProject?.updatedAt ?? new Date().toISOString(),
+                  }
+                : project,
+            );
+            writeMvProjectsSessionCache(next);
+            return next;
+          });
+          toast({ description: messages.success });
+          return true;
+        } catch {
+          toast({ variant: "destructive", description: messages.failure });
+          return false;
+        } finally {
+          setWorkflowStatusSavingCount((count) => Math.max(0, count - 1));
+        }
+      });
+      queues.set(projectId, run);
+      void run.finally(() => {
+        if (queues.get(projectId) === run) queues.delete(projectId);
+      });
+      return run;
     },
-    [toast, workflowStatusSavingId],
+    [toast],
   );
 
   /** «جديد» يعيد المرحلة للبداية و«مكتمل» ينقلها إلى «استلام العميل»؛ باقي الحالات لا تغيّر المرحلة. */
@@ -2350,6 +2388,7 @@ export default function MvProjectsDashboard() {
     setSortRecentlyWorked(false);
     setStageCard(null);
     setProjectTypeFilter("all");
+    setTaqeemFilter("all");
     setCurrentPage(1);
   };
 
@@ -2358,7 +2397,8 @@ export default function MvProjectsDashboard() {
     statusFilter !== "all" ||
     sortRecentlyWorked ||
     stageCard !== null ||
-    projectTypeFilter !== "all";
+    projectTypeFilter !== "all" ||
+    taqeemFilter !== "all";
 
   const stageCards: { key: MvStageCardKey | "all"; label: string; color: string }[] = [
     ...MV_PROJECT_STAGES.map((stage) => ({
@@ -2371,9 +2411,6 @@ export default function MvProjectsDashboard() {
     { key: "all", label: t("projects.stage.showAll"), color: "#0f172a" },
   ];
 
-  const rowSaveDisabled = (projectId: string) =>
-    Boolean(workflowStatusSavingId && workflowStatusSavingId !== projectId);
-
   const renderStageCell = (project: MvProject) => {
     const stage = mvProjectStage(project);
     if (can("projects.edit")) {
@@ -2383,7 +2420,6 @@ export default function MvProjectsDashboard() {
           value={stage}
           options={stageOptions}
           isArabic={isArabic}
-          disabled={rowSaveDisabled(project._id)}
           onChange={handleStageChange}
           ariaLabel={t("projects.stage.changeAria")}
         />
@@ -2401,7 +2437,6 @@ export default function MvProjectsDashboard() {
           value={workflowStatus}
           options={workflowStatusOptions}
           isArabic={isArabic}
-          disabled={rowSaveDisabled(project._id)}
           onChange={handleWorkflowStatusChange}
         />
       );
@@ -2429,7 +2464,6 @@ export default function MvProjectsDashboard() {
               : [...projectTypeOptions, { value: typeId, labelAr: notAvailable, labelEn: notAvailable, color: "#94a3b8" }]
           }
           isArabic={isArabic}
-          disabled={rowSaveDisabled(project._id)}
           onChange={handleProjectTypeChange}
           ariaLabel={t("projects.projectType.changeAria")}
         />
@@ -2439,6 +2473,36 @@ export default function MvProjectsDashboard() {
       <MvColorPill label={option.labelAr} color={option.color} />
     ) : (
       <span className="block truncate text-[12px] font-semibold text-slate-500">{notAvailable}</span>
+    );
+  };
+
+  /** من آخر فحص مخزّن في المشروع؛ لا تُحمَّل الأصول لحسابها. */
+  const renderTaqeemBadge = (project: MvProject) => {
+    const summary = project.taqeem;
+    if (!summary) return null;
+    const pill = (
+      <MvColorPill
+        label={t("taqeem.status.badge", { status: t(`taqeem.status.${summary.status}`) })}
+        color={MV_TAQEEM_STATUS_COLORS[summary.status]}
+      />
+    );
+    if (!can("reports.access")) return pill;
+    return (
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.stopPropagation();
+          openTaqeem(project._id);
+        }}
+        className="inline-flex max-w-full rounded-full outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-cyan-500"
+        title={t("taqeem.status.hint", {
+          blockers: numberFormatter.format(summary.blockerCount),
+          warnings: numberFormatter.format(summary.warningCount),
+        })}
+      >
+        {pill}
+      </button>
     );
   };
 
@@ -2573,6 +2637,33 @@ export default function MvProjectsDashboard() {
               </SelectContent>
             </Select>
 
+            <Select
+              value={taqeemFilter}
+              onValueChange={(value) => {
+                setTaqeemFilter(value as MvProjectsTaqeemFilter);
+                setCurrentPage(1);
+              }}
+            >
+              <SelectTrigger
+                aria-label={t("taqeem.status.filterAria")}
+                className={cn(
+                  "h-9 w-[14rem] shrink-0 justify-start gap-1.5 rounded-lg border text-[12px] font-bold shadow-sm focus:border-cyan-600 focus:ring-cyan-200 focus:ring-offset-0 [&>svg:last-child]:ms-auto",
+                  taqeemFilter === "all"
+                    ? "border-cyan-300 bg-white text-slate-800"
+                    : "border-cyan-600 bg-cyan-100 text-cyan-950",
+                )}
+              >
+                <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-cyan-700" aria-hidden />
+                <SelectValue placeholder={t("taqeem.status.all")} />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all">{t("taqeem.status.all")}</SelectItem>
+                {(["none", ...MV_TAQEEM_STATUSES] as const).map((status) => (
+                  <SelectItem key={status} value={status}>{t(`taqeem.status.${status}`)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
             <Button
               type="button"
               variant="outline"
@@ -2685,7 +2776,7 @@ export default function MvProjectsDashboard() {
           ) : (
             <>
               <div className="hidden overflow-x-auto bg-white xl:block">
-                <table className="w-full min-w-[1180px] table-fixed border-collapse text-right">
+                <table className="w-full min-w-[1180px] table-fixed border-collapse text-start">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-black text-slate-500">
                       <th style={{ width: 60 }} className="px-2 py-2 text-center" title={t("projects.table.serialTitle")}>{t("projects.table.serial")}</th>
@@ -2710,10 +2801,10 @@ export default function MvProjectsDashboard() {
 
                       const serialLabel = typeof project.displayNumber === "number" && Number.isFinite(project.displayNumber)
                         ? numberFormatter.format(project.displayNumber) : notAvailable;
-                      const referenceLabel = project.referenceNumber?.trim() || notAvailable;
+                      const referenceLabel = mvProjectReportNumber(project) || notAvailable;
 
                       return (
-                        <tr key={project._id} className="bg-white text-right transition-colors hover:bg-cyan-50/40">
+                        <tr key={project._id} className="bg-white text-start transition-colors hover:bg-cyan-50/40">
                           <td className="px-2 py-2 text-center align-middle">
                             <span className="inline-flex h-7 min-w-[2.25rem] items-center justify-center rounded-lg bg-cyan-50 px-2 text-[11px] font-black tabular-nums text-cyan-800 ring-1 ring-cyan-100" dir="ltr">
                               {serialLabel}
@@ -2729,6 +2820,7 @@ export default function MvProjectsDashboard() {
                               compact
                               nameClassName="text-[13px] font-black"
                             />
+                            {renderTaqeemBadge(project)}
                           </td>
 
                           <td className="px-2 py-2 align-middle">
@@ -2766,14 +2858,14 @@ export default function MvProjectsDashboard() {
                                 />
                               </div>
                               <span className="w-9 shrink-0 text-[10px] font-bold tabular-nums text-slate-500">
-                                {numberFormatter.format(progress)}{percentSuffix}
+                                {percentFormatter.format(progress / 100)}
                               </span>
                             </div>
                             </div>
                           </td>
 
                           <td className="px-2 py-2 align-middle text-[12px] font-semibold tabular-nums text-slate-500">
-                            <span className="block truncate">{formatDateLabel(project.updatedAt, isArabic, notAvailable)}</span>
+                            <span className="block whitespace-normal break-words leading-4">{formatDateLabel(project.updatedAt, isArabic, notAvailable)}</span>
                           </td>
 
                           <td className="px-2 py-2 align-middle">
@@ -2815,7 +2907,7 @@ export default function MvProjectsDashboard() {
                   const progress = projectProgressPctFromProject(project);
                   const mobileSerialLabel = typeof project.displayNumber === "number" && Number.isFinite(project.displayNumber)
                     ? numberFormatter.format(project.displayNumber) : notAvailable;
-                  const mobileReferenceLabel = project.referenceNumber?.trim() || notAvailable;
+                  const mobileReferenceLabel = mvProjectReportNumber(project) || notAvailable;
 
                   return (
                     <article key={project._id} className="bg-white">
@@ -2839,6 +2931,7 @@ export default function MvProjectsDashboard() {
                             {renderStageCell(project)}
                             {renderStatusCell(project, workflowStatus)}
                             {renderProjectTypeCell(project)}
+                            {renderTaqeemBadge(project)}
                           </div>
                           <div className="mt-1.5">
                             <ProjectQuickSteps project={project} />
@@ -2877,7 +2970,7 @@ export default function MvProjectsDashboard() {
                           {numberFormatter.format(project.subProjectCount ?? 0)} {t("projects.table.subs")}
                         </span>
                         <span className="border-e border-slate-200 px-2 py-1.5 text-center">
-                          {numberFormatter.format(progress)}{percentSuffix}
+                          {percentFormatter.format(progress / 100)}
                         </span>
                         <span className="px-2 py-1.5 text-center text-slate-400">
                           {formatDateLabel(project.updatedAt, isArabic, notAvailable)}
@@ -3098,7 +3191,7 @@ export default function MvProjectsDashboard() {
         }
         extra={
           user?.role === "super_admin" ? (
-            <div className="space-y-2 text-right">
+            <div className="space-y-2 text-start">
               <p className="text-sm font-medium text-slate-800">{t("projects.company.label")}</p>
               <Select
                 value={selectedCompanyId || undefined}

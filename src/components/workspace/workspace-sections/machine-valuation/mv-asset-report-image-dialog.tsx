@@ -24,7 +24,7 @@ import type {
   AssetReportSource,
   AssetValuationDetail,
 } from "./asset-valuation/asset-valuation-engine";
-import { numberToArabicRiyalWords } from "./mv-arabic-number-words";
+import { arabicRiyalWordsOverLimit, numberToArabicRiyalWords } from "./mv-arabic-number-words";
 import {
   REPORT_FALLBACK_FONT_STACK,
   REPORT_FONT_STACK,
@@ -60,6 +60,11 @@ type Scope = "current" | "folder" | "all";
 const PREFS_KEY = "mv:asset-report-image:v6";
 /** الإصدار السابق: تُنقل اختياراته كما هي، عدا الكثافة وعرض الأعمدة فتأخذ الافتراضي الجديد (مضغوط جدًا + ذكي). */
 const PREV_PREFS_KEY = "mv:asset-report-image:v5";
+
+/** القيمة بالحروف في الصورة: فوق حد التفقيط تظهر رسالة واضحة بدل نص ناقص. */
+function assetValueWords(value: number): string {
+  return numberToArabicRiyalWords(value) || (arabicRiyalWordsOverLimit(value) ? "المبلغ أكبر من أن يُكتب بالحروف" : "");
+}
 
 function readPrefs(): { options: ReportImageOptions | null; scope: Scope } {
   try {
@@ -518,7 +523,7 @@ export default function MvAssetReportImageDialog({
             L,
             fontFamily: font ? REPORT_FONT_STACK : REPORT_FALLBACK_FONT_STACK,
             photo,
-            words: lang === "ar" ? numberToArabicRiyalWords : undefined,
+            words: lang === "ar" ? assetValueWords : undefined,
           }
         : null,
     [L, dir, font, lang, model],

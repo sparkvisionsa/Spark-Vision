@@ -17,6 +17,8 @@ export interface MvDialogContentProps
   closeLabel?: string;
   /** زر إغلاق فاتح على رؤوس داكنة (مثل ترويسة بيانات الأصول). */
   closeOnDark?: boolean;
+  /** طبقة التعتيم لنافذة تُفتح فوق نافذة أو صفحة ممددة. */
+  overlayClassName?: string;
 }
 
 export const MvDialogContent = React.forwardRef<
@@ -30,6 +32,7 @@ export const MvDialogContent = React.forwardRef<
       showClose = true,
       closeLabel,
       closeOnDark = false,
+      overlayClassName,
       dir: dirProp,
       ...props
     },
@@ -41,7 +44,7 @@ export const MvDialogContent = React.forwardRef<
 
     return (
       <DialogPortal>
-        <DialogOverlay />
+        <DialogOverlay className={overlayClassName} />
         <DialogPrimitive.Content
           ref={ref}
           dir={dir}

@@ -1,3 +1,5 @@
+import { sanitizeReportHtml } from "@/lib/report-html-sanitize";
+
 /** يحوّل HTML بسيطاً إلى نص مناسب لملف Word */
 export function htmlToPlainTextForWord(html?: string | null): string {
   if (!html?.trim()) return "";
@@ -13,6 +15,7 @@ export function htmlToPlainTextForWord(html?: string | null): string {
   }
 
   const root = document.createElement("div");
-  root.innerHTML = html;
+  // تنظيف قبل ‎innerHTML‎: الصور ومعالجات الأحداث في نص التقرير لا تُنفَّذ أثناء التحويل
+  root.innerHTML = sanitizeReportHtml(html);
   return (root.textContent ?? root.innerText ?? "").replace(/\n{3,}/g, "\n\n").trim();
 }

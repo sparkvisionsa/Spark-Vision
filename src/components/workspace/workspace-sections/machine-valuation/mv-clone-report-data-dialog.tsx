@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Copy, FileText, Loader2, Search } from "lucide-react";
+import { AlertTriangle, Copy, FileText, Loader2, Search } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -35,6 +45,8 @@ export function MvCloneReportDataDialog({
   const [cloningId, setCloningId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** المشروع المختار ينتظر التأكيد: الاستنساخ يستبدل بيانات التقرير الحالية. */
+  const [pending, setPending] = useState<ProjectListRow | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -42,6 +54,7 @@ export function MvCloneReportDataDialog({
     setLoading(true);
     setError(null);
     setQuery("");
+    setPending(null);
     void (async () => {
       try {
         const rows = await mvFetchJson<ProjectListRow[]>(
@@ -166,7 +179,7 @@ export function MvCloneReportDataDialog({
                         type="button"
                         disabled={Boolean(cloningId)}
                         title={label}
-                        onClick={() => void handleSelect(project._id)}
+                        onClick={() => setPending(project)}
                         className={cn(
                           "grid w-full min-w-0 grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2.5 text-start transition hover:bg-sky-50/80 disabled:cursor-wait disabled:opacity-70",
                           busy && "bg-sky-50",
@@ -216,6 +229,43 @@ export function MvCloneReportDataDialog({
         </div>
       </MvDialogContent>
     </Dialog>
+    <AlertDialog open={pending !== null} onOpenChange={(next) => { if (!next) setPending(null); }}>
+      <AlertDialogContent
+        overlayClassName="bg-slate-950/35 backdrop-blur-md"
+        className="w-[calc(100%-2rem)] max-w-[26rem] gap-0 overflow-hidden rounded-3xl border border-white/80 bg-white/95 p-0 text-start shadow-[0_24px_80px_-20px_rgba(15,23,42,0.45)] backdrop-blur-xl sm:rounded-3xl"
+        dir={dir}
+      >
+        <div className="h-1 bg-gradient-to-r from-rose-500 via-red-500 to-orange-400" />
+        <div className="p-5 sm:p-6">
+          <AlertDialogHeader className="space-y-1.5 text-center sm:text-center">
+            <div className="mx-auto mb-1 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-red-50 to-rose-100 text-red-600 ring-1 ring-red-100 shadow-sm">
+              <AlertTriangle className="h-5 w-5" aria-hidden />
+            </div>
+            <AlertDialogTitle className="text-center text-[17px] font-black text-slate-950">
+              {t("reportData.clone.confirmTitle", { name: pending?.name || t("projects.table.project") })}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-center text-xs font-semibold leading-5 text-slate-500">
+              {t("reportData.clone.confirmDescription")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="mt-4 grid grid-cols-2 gap-2 sm:grid sm:space-x-0">
+            <AlertDialogCancel className="mt-0 h-10 rounded-xl border-slate-200 text-xs font-extrabold text-slate-700 shadow-none hover:bg-slate-50">
+              {t("common.cancel")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="h-10 rounded-xl bg-slate-950 text-xs font-extrabold shadow-lg shadow-slate-900/15 hover:bg-slate-800"
+              onClick={() => {
+                const source = pending;
+                setPending(null);
+                if (source) void handleSelect(source._id);
+              }}
+            >
+              {t("reportData.clone.confirmAction")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
     <MvBusyPercentOverlay
       open={busy.open}
       percent={busy.percent}

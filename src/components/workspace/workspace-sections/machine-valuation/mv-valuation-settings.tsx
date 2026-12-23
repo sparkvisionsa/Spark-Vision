@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
+import { useMvInPageNavigation } from "./mv-inpage-navigation";
 import { MV_SETTINGS_TABS } from "./mv-settings-nav";
 import {
   newValuationType,
@@ -607,6 +608,21 @@ export default function MvValuationSettings({ tab }: { tab: string }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+
+  // التنقل داخل النظام (القائمة الجانبية…) لا يمر بـ ‎beforeunload‎: اسأل قبل ترك تعديلات غير محفوظة.
+  // أقسام إعدادات التقييم نفسها لا تُفقد المسودة، فلا سؤال عندها.
+  const { registerNavigationBlocker } = useMvInPageNavigation();
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(
+    () =>
+      registerNavigationBlocker(({ nextPath }) => {
+        if (!dirtyRef.current) return true;
+        if (nextPath.split(/[?#]/)[0]?.startsWith("/machine-valuation/settings/valuation")) return true;
+        return window.confirm("لديك تعديلات لم تُحفظ بعد. هل تريد مغادرة الصفحة دون حفظ؟");
+      }),
+    [registerNavigationBlocker],
+  );
 
   useEffect(() => {
     if (!draft.TYPES.find((type) => type.id === typeId)) setTypeId(draft.TYPES[0]?.id ?? "");

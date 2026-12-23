@@ -528,6 +528,38 @@ s = _ux_engine(s)
 from valuation_tools_patch import patch_engine as _tools_engine
 s = _tools_engine(s)
 
+# «سنة التقييم» الفارغة = سنة تاريخ التقييم في بيانات التقرير بدل ساعة الجهاز (valuation_year_patch.py)
+from valuation_year_patch import patch_engine as _valuation_year_engine
+s = _valuation_year_engine(s)
+
+# الحفظ يرسل آخر نسخة معروفة من التقييم فيحفظ الخادم ما تغيّر فقط (valuation_merge_patch.py)
+from valuation_merge_patch import patch_engine as _valuation_merge_engine
+s = _valuation_merge_engine(s)
+
+# تحديث زميل يُدمج في الصفحة دون هدمها: HOST.applyRemote (remote_merge_patch.py)
+from remote_merge_patch import patch_engine as _remote_merge_engine
+s = _remote_merge_engine(s)
+
+# «تم حفظ بيانات …» بعد نجاح الحفظ على الخادم (save_toast_patch.py)
+from save_toast_patch import patch_engine as _save_toast_engine
+s = _save_toast_engine(s)
+
+# الأرقام العربية والفارسية و«٫» عبر HOST.parseNumber + الكمية حتى 3 منازل عشرية (localized_number_patch.py)
+from localized_number_patch import patch_engine as _localized_number_engine
+s = _localized_number_engine(s)
+
+# عمر 0 لسنة صنع بعد سنة التقييم، والقيمة السالبة 0، مع تحذير على الأصل (cost_warn_patch.py)
+from cost_warn_patch import patch_engine as _cost_warn_engine
+s = _cost_warn_engine(s)
+
+# القيمة النهائية للأصل من دالة واحدة HOST.assetFinalValue + «غير مكتمل» بلا قيمة (final_value_patch.py)
+from final_value_patch import patch_engine as _final_value_engine
+s = _final_value_engine(s)
+
+# «تصدير إكسل»: الأصل بلا أسلوب أو بلا قيمة نهائية فارغ و«غير مكتمل» وخارج الإجمالي (export_incomplete_patch.py)
+from export_incomplete_patch import patch_engine as _export_incomplete_engine
+s = _export_incomplete_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')

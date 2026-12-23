@@ -82,13 +82,26 @@ export function MvAssetImagesDownloadButton({
   const [progress, setProgress] = useState<AssetImagesDownloadProgress | null>(null);
   const pollingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  /** إطار مخفي يستقبل التنزيل: لو رجّع الخادم خطأ يظهر فيه هو، لا تخرج الصفحة من التطبيق. */
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollingRef.current) clearTimeout(pollingRef.current);
     pollingRef.current = null;
   }, []);
 
-  useEffect(() => () => stopPolling(), [stopPolling]);
+  const removeFrame = useCallback(() => {
+    frameRef.current?.remove();
+    frameRef.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    stopPolling();
+    // لا تُلغِ تنزيلًا جاريًا عند مغادرة الشاشة: أزل الإطار لاحقًا
+    const frame = frameRef.current;
+    frameRef.current = null;
+    if (frame) setTimeout(() => frame.remove(), 10 * 60_000);
+  }, [stopPolling]);
 
   useEffect(() => {
     if (progress?.phase !== "completed") return;
@@ -96,7 +109,7 @@ export function MvAssetImagesDownloadButton({
     return () => clearTimeout(timeout);
   }, [progress?.phase]);
 
-  const pollProgress = useCallback((downloadId: string, notFoundAttempts = 0) => {
+  const pollProgress = useCallback((downloadId: string, notFoundAttempts = 0, errorAttempts = 0) => {
     stopPolling();
     const run = async () => {
       if (activeIdRef.current !== downloadId) return;
@@ -121,6 +134,14 @@ export function MvAssetImagesDownloadButton({
         pollingRef.current = setTimeout(() => pollProgress(downloadId), 1000);
       } catch (error) {
         if (activeIdRef.current !== downloadId) return;
+        // خطأ شبكة واحد لا يعني فشل التنزيل: أعد السؤال حتى ‎5‎ مرات متتالية
+        if (errorAttempts < 4) {
+          pollingRef.current = setTimeout(
+            () => pollProgress(downloadId, notFoundAttempts, errorAttempts + 1),
+            2000,
+          );
+          return;
+        }
         setProgress((current) => ({
           ...(current ?? initialProgress(downloadId)),
           phase: "failed",
@@ -142,14 +163,40 @@ export function MvAssetImagesDownloadButton({
     setProgress(initialProgress(downloadId));
     setProgressVisible(true);
 
-    const anchor = document.createElement("a");
-    anchor.href = `/api/mv/projects/${encodeURIComponent(projectId)}/asset-image-files/download?downloadId=${encodeURIComponent(downloadId)}`;
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+    removeFrame();
+    const frame = document.createElement("iframe");
+    frame.style.display = "none";
+    frame.setAttribute("aria-hidden", "true");
+    // التنزيل الناجح لا يغيّر محتوى الإطار؛ لو ظهر فيه نص فهو رد خطأ من الخادم
+    frame.addEventListener("load", () => {
+      if (activeIdRef.current !== downloadId) return;
+      let text = "";
+      try {
+        text = frame.contentDocument?.body?.textContent?.trim() ?? "";
+      } catch {
+        return;
+      }
+      if (!text) return;
+      let message = "";
+      try {
+        const data = JSON.parse(text) as { message?: unknown };
+        if (typeof data.message === "string") message = data.message.trim();
+      } catch {
+        /* صفحة خطأ غير JSON: رسالة عامة */
+      }
+      stopPolling();
+      activeIdRef.current = null;
+      setProgress((current) => ({
+        ...(current ?? initialProgress(downloadId)),
+        phase: "failed",
+        error: message || t("assetImages.download.phases.failed"),
+      }));
+    });
+    frame.src = `/api/mv/projects/${encodeURIComponent(projectId)}/asset-image-files/download?downloadId=${encodeURIComponent(downloadId)}`;
+    document.body.appendChild(frame);
+    frameRef.current = frame;
     pollingRef.current = setTimeout(() => pollProgress(downloadId), 500);
-  }, [disabled, pollProgress, projectId]);
+  }, [disabled, pollProgress, projectId, removeFrame, stopPolling, t]);
 
   const phase = progress?.phase ?? "preparing";
   const isDone = phase === "completed";
@@ -175,7 +222,7 @@ export function MvAssetImagesDownloadButton({
           dir={dir}
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-[100] w-[min(22rem,calc(100vw-2rem))] animate-in fade-in slide-in-from-bottom-2 rounded-xl border border-slate-200 bg-white p-3.5 text-right shadow-2xl"
+          className="fixed bottom-4 start-4 z-[100] w-[min(22rem,calc(100vw-2rem))] animate-in fade-in slide-in-from-bottom-2 rounded-xl border border-slate-200 bg-white p-3.5 text-start shadow-2xl"
         >
           <div className="flex items-center gap-2.5">
             <div className={cn(

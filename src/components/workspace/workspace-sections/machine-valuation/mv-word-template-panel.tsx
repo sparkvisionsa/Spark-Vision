@@ -31,7 +31,15 @@ import {
 export type MvWordTemplateImageSource = {
   url: string;
   caption?: string;
+  /** معرّف الملف المخزّن لدينا: يُدمج من مسار التنزيل حتى لو كان ‎url‎ رابطًا خارجيًا. */
+  fileId?: string;
 };
+
+function wordMergeImageUrl(projectId: string, source: MvWordTemplateImageSource): string {
+  return source.fileId
+    ? `/api/mv/projects/${projectId}/files/${encodeURIComponent(source.fileId)}/download`
+    : source.url;
+}
 
 export type MvClientDocumentsImagesPerRow = 1 | 2 | 3;
 
@@ -335,7 +343,7 @@ export function MvWordTemplatePanel({
         const { blob, mergeStats } = await mergeWordReportTemplateSmart({
           projectId,
           mergeInput,
-          assetImageUrls: assetImageSources.map((s) => s.url),
+          assetImageUrls: assetImageSources.map((s) => wordMergeImageUrl(projectId, s)),
           valuationImageUrls: valuationImageSources.map((s) => s.url),
           clientImageUrls: clientImageSources.map((s) => s.url),
           certificateImageUrls: certificateImageSources.map((s) => s.url),

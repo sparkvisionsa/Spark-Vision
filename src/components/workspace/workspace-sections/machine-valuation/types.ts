@@ -3,6 +3,7 @@ import type { MvValuationAccountingStore } from "./mv-valuation-accounting-store
 import type { MvClientDocumentsStore } from "./mv-client-documents-store";
 import type { MvReportCustomField, MvReportCustomSection } from "./mv-report-custom-fields";
 import type { MvReportDataModel } from "./mv-report-data-models";
+import type { MvTaqeemListSummary } from "./mv-taqeem-status";
 
 export type { MvReportCustomField, MvReportCustomFieldType, MvReportCustomSection } from "./mv-report-custom-fields";
 
@@ -565,6 +566,8 @@ export interface MvProject {
   picAssetCount?: number;
   /** عدد الأصول المحدّدة «التقييم مكتمل» في «تقييم الأصول» (يُحسب في قائمة المشاريع). */
   valuedAssetCount?: number;
+  /** ملخص آخر فحص «الرفع على قيمة» (قائمة المشاريع فقط)؛ ‎null‎ = لم يُفحص. */
+  taqeem?: MvTaqeemListSummary | null;
   /** عدد صور حسابات القيمة في إجراءات التقييم (يُحسب في قائمة المشاريع). */
   valuationAccountImageCount?: number;
   /** نسبة التقدّم المحسوبة من الخادم (0–100). */

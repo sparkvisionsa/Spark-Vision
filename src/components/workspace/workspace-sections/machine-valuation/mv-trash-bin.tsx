@@ -12,6 +12,8 @@ import { parseProjectArchiveDate } from "./mv-project-archive-dates";
 import { invalidateProjectSummaryCache } from "./mv-project-summary-loader";
 import { useMvLiveRefresh } from "./mv-realtime";
 import { MvTopBar } from "./mv-ui";
+import { NoPagePermission } from "@/hooks/use-product-permissions";
+import { MV_PROJECTS_TABLE_PATH } from "./mv-home-routes";
 
 /** عنصر في سلة المحذوفات كما يعيده ‎`GET /api/mv/trash`‎. */
 type TrashItem = {
@@ -77,6 +79,7 @@ export default function MvTrashBin() {
   const [data, setData] = useState<TrashResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [forbidden, setForbidden] = useState(false);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<TrashGroup>("all");
   const [busy, setBusy] = useState<{ id: string; action: "restore" | "purge" } | null>(null);
@@ -88,6 +91,7 @@ export default function MvTrashBin() {
     setError("");
     try {
       const response = await fetch("/api/mv/trash", { credentials: "include", cache: "no-store" });
+      if (currentRequest === requestId.current) setForbidden(response.status === 403);
       if (!response.ok) throw new Error();
       const result = await response.json() as TrashResponse;
       if (currentRequest === requestId.current) setData(result);
@@ -201,6 +205,8 @@ export default function MvTrashBin() {
   };
   const showCompany = data?.isSuperAdmin === true;
   const showDeletedBy = data?.canSeeAll === true;
+
+  if (forbidden) return <NoPagePermission fallbackHref={MV_PROJECTS_TABLE_PATH} />;
 
   return (
     <div dir={dir} className="min-h-full bg-slate-50 text-slate-900">

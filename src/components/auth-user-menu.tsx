@@ -92,7 +92,7 @@ export default function AuthUserMenu({ triggerClassName }: AuthUserMenuProps = {
           )}
         >
           <UserCircle className="h-4 w-4" />
-          <span className="max-w-[120px] truncate">{displayName}</span>
+          <span className="max-w-[120px] truncate"><bdi>{displayName}</bdi></span>
           <ChevronDown className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>

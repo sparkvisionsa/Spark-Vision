@@ -1,5 +1,5 @@
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
+// المكتبتان كبيرتان: تُحمَّلان عند التحويل فقط (هذا الملف يُستورد في كل شاشات التقرير لأجل ‎downloadBlob‎).
+import type { jsPDF } from "jspdf";
 import { sanitizeCloneColorsForHtml2Canvas } from "@/lib/html2canvas-safe-colors";
 import { createCaptureScopeFilter } from "@/lib/html2canvas-capture-scope";
 
@@ -8,8 +8,6 @@ const A4_HEIGHT_PT = 841.89;
 /** جودة عالية كاحتياطي متصفح عندما يفشل تحويل الخادم (مستندات صغيرة فقط). */
 const JPEG_QUALITY = 0.95;
 const CAPTURE_SCALE = 2;
-
-const PREVIEW_SESSION_KEY = "mv-word-report-preview-docx";
 
 function wait(ms: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -95,6 +93,7 @@ async function captureElementToPdfPages(pdf: jsPDF, element: HTMLElement, startP
   element.style.minHeight = `${height}px`;
   element.style.background = "#ffffff";
 
+  const { default: html2canvas } = await import("html2canvas");
   const canvas = await html2canvas(element, {
     scale: CAPTURE_SCALE,
     useCORS: true,
@@ -176,6 +175,7 @@ export async function convertDocxBlobToPdfBlob(docxBlob: Blob): Promise<Blob> {
     if (pages.length === 0) {
       throw new Error("تعذر تحويل المستند إلى PDF — لا توجد صفحات للعرض.");
     }
+    const { jsPDF } = await import("jspdf");
     const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
     let nextPageIndex = 0;
 
@@ -190,25 +190,6 @@ export async function convertDocxBlobToPdfBlob(docxBlob: Blob): Promise<Blob> {
     return pdf.output("blob");
   } finally {
     host.remove();
-  }
-}
-
-export async function storeDocxForPreview(docxBlob: Blob): Promise<string> {
-  const buffer = await docxBlob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 5120) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 5120));
-  }
-  const encoded = btoa(binary);
-  sessionStorage.setItem(PREVIEW_SESSION_KEY, encoded);
-  return PREVIEW_SESSION_KEY;
-}
-
-export function openDocxHtmlPreviewInNewTab() {
-  const opened = window.open("/mv/word-report-preview", "_blank", "noopener,noreferrer");
-  if (!opened) {
-    throw new Error("تعذّر فتح المعاينة — يرجى السماح بالنوافذ المنبثقة.");
   }
 }
 
@@ -233,5 +214,3 @@ export function downloadBlob(blob: Blob, filename: string) {
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-
-export { PREVIEW_SESSION_KEY };

@@ -43,8 +43,10 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuthTracking } from "@/components/auth-tracking-provider";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
-import { useProductPermissions } from "@/hooks/use-product-permissions";
+import { NoPagePermission, useProductPermissions } from "@/hooks/use-product-permissions";
+import { MV_PROJECTS_TABLE_PATH } from "./mv-home-routes";
 import { useMvLiveRefresh } from "./mv-realtime";
+import { useMvInPageNavigation } from "./mv-inpage-navigation";
 
 type Field = {
   id: string;
@@ -128,6 +130,8 @@ export default function MvDataExtractionWorkspace() {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  /** الخادم رد ‎403‎ على سجل الاستخراج: لا صلاحية لهذه الصفحة. */
+  const [forbidden, setForbidden] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -167,6 +171,7 @@ export default function MvDataExtractionWorkspace() {
         },
       });
       const body = await response.json().catch(() => null);
+      if (response.status === 403 && !options?.method) setForbidden(true);
       if (!response.ok)
         throw new Error(
           typeof body?.message === "string"
@@ -237,17 +242,27 @@ export default function MvDataExtractionWorkspace() {
   const refreshHistoryHead = useCallback(async () => {
     const owner = currentIdentity.current;
     try {
-      const result = await request<HistoryResponse>(API + "/history");
-      if (currentIdentity.current !== owner) return;
-      if (historyCountRef.current <= result.items.length) {
-        // Only the first page was loaded: the server's first page is the whole truth.
-        setHistory(result.items);
-        setNextCursor(result.nextCursor);
-        return;
-      }
-      // Older pages were loaded too: put the fresh page first and keep the older rows.
-      const fresh = new Set(result.items.map((item) => item.id));
-      setHistory((current) => [...result.items, ...current.filter((item) => !fresh.has(item.id))]);
+      // Re-read as many pages as are on screen, so rows deleted elsewhere disappear
+      // from every loaded page (not only the first), then replace the list.
+      const items: HistoryItem[] = [];
+      const seen = new Set<string>();
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const result: HistoryResponse = await request<HistoryResponse>(
+          API + "/history" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+        );
+        if (currentIdentity.current !== owner) return;
+        for (const item of result.items) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          items.push(item);
+        }
+        cursor = result.nextCursor;
+        pages += 1;
+      } while (cursor && items.length < historyCountRef.current && pages < 20);
+      setHistory(items);
+      setNextCursor(cursor);
     } catch {
       // A background refresh never interrupts the user; the next change retries.
     }
@@ -268,6 +283,26 @@ export default function MvDataExtractionWorkspace() {
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, [dirty, processing]);
+
+  // التنقل داخل النظام لا يمر بـ ‎beforeunload‎: اسأل قبل ترك تعديلات غير محفوظة أو استخراج جارٍ.
+  const { registerNavigationBlocker } = useMvInPageNavigation();
+  const leaveGuardRef = useRef({ blocked: false, message: "" });
+  leaveGuardRef.current = {
+    blocked: dirty || processing,
+    message: t(
+      "لديك تعديلات لم تُحفظ بعد. هل تريد مغادرة الصفحة دون حفظ؟",
+      "You have unsaved changes. Leave this page without saving?",
+    ),
+  };
+  useEffect(
+    () =>
+      registerNavigationBlocker(({ nextPath }) => {
+        if (!leaveGuardRef.current.blocked) return true;
+        if (nextPath.split(/[?#]/)[0]?.replace(/\/+$/, "") === "/machine-valuation/data-extraction") return true;
+        return window.confirm(leaveGuardRef.current.message);
+      }),
+    [registerNavigationBlocker],
+  );
 
   const saveActive = async () => {
     if (!active || !dirty) return;
@@ -603,6 +638,8 @@ export default function MvDataExtractionWorkspace() {
           minute: "2-digit",
         }).format(new Date(date))
       : "";
+
+  if (forbidden) return <NoPagePermission fallbackHref={MV_PROJECTS_TABLE_PATH} />;
 
   return (
     <div

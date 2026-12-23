@@ -9,17 +9,35 @@ export type CachedFinalReportPreview = {
   source: FinalReportPreviewFormat;
   blob: Blob;
   stamp: string;
+  /** لحظة بدء إنتاج الملف. النسخ المخزنة قبل إضافته لا تُعتمد لـ«قيمة». */
+  capturedAt?: number;
 };
 
 const memory = new Map<string, CachedFinalReportPreview>();
+/** آخر مسح (خروج أو تغيّر المستخدم): معاينة بدأ إنتاجها قبله لا تُكتب بعده. */
+let clearedAt = 0;
 const DB_NAME = "spark-vision-final-report-preview";
 const STORE = "pdfs";
 
+/** المفتاح يتضمن المستخدم: معاينة مستخدم لا تُقرأ لمستخدم آخر على نفس المتصفح. */
 export function finalReportPreviewCacheKey(
   projectId: string,
   format: FinalReportPreviewFormat,
+  userId: string | null | undefined,
 ): string {
-  return `${projectId}:${format}`;
+  return `${userId || "anonymous"}:${projectId}:${format}`;
+}
+
+/** يمسح كل المعاينات المحفوظة (الذاكرة وIndexedDB). يُستدعى عند تسجيل الخروج أو انتهاء الجلسة. */
+export function clearFinalReportPreviewCache(): void {
+  clearedAt = Date.now();
+  memory.clear();
+  if (typeof indexedDB === "undefined") return;
+  try {
+    indexedDB.deleteDatabase(DB_NAME);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function finalReportPreviewStamp(input: {
@@ -52,6 +70,9 @@ export function writeFinalReportPreviewCache(
   key: string,
   entry: CachedFinalReportPreview,
 ): void {
+  // بلا مستخدم، أو بدأ إنتاجها قبل خروج/تغيّر المستخدم: لا تُحفظ
+  if (key.startsWith("anonymous:")) return;
+  if (entry.capturedAt == null || entry.capturedAt <= clearedAt) return;
   memory.set(key, entry);
   void persistPreview(key, entry);
 }

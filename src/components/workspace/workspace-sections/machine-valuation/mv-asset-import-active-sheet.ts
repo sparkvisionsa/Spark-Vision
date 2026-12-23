@@ -1,5 +1,6 @@
 /** ورقة نشطة للمعالجة/التقييم (نفس الجلسة، لكل مشروع) */
 import type { ActiveImportSheetRef } from "./asset-import-panel";
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
 
 const key = (projectId: string) => `sv:asset-import-active-sheet:${projectId}`;
 
@@ -35,7 +36,8 @@ export function readActiveImportSheetRef(
 export function writeActiveImportSheetRef(projectId: string, ref: ActiveImportSheetRef | null): void {
   if (typeof window === "undefined") return;
   if (ref && ref.sheetName.trim() && ref.importId.trim()) {
-    sessionStorage.setItem(
+    writeStorageOrForget(
+      sessionStorage,
       key(projectId),
       JSON.stringify({ importId: ref.importId.trim(), sheetName: ref.sheetName.trim() }),
     );
@@ -53,7 +55,7 @@ export function readActiveImportSheetName(projectId: string): string | null {
 /** @deprecated استخدم writeActiveImportSheetRef */
 export function writeActiveImportSheetName(projectId: string, sheetName: string | null): void {
   if (sheetName && sheetName.trim()) {
-    sessionStorage.setItem(key(projectId), JSON.stringify({ importId: "", sheetName: sheetName.trim() }));
+    writeStorageOrForget(sessionStorage, key(projectId), JSON.stringify({ importId: "", sheetName: sheetName.trim() }));
   } else {
     sessionStorage.removeItem(key(projectId));
   }

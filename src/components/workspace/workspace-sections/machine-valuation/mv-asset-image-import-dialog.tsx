@@ -52,6 +52,10 @@ export function MvAssetImageImportDialog({
 }) {
   const { t, dir, isArabic } = useMvI18n();
   const number = useMemo(() => new Intl.NumberFormat(isArabic ? "ar-SA" : "en-US"), [isArabic]);
+  const percentFormat = useMemo(
+    () => new Intl.NumberFormat(isArabic ? "ar-SA" : "en-US", { style: "percent", maximumFractionDigits: 0 }),
+    [isArabic],
+  );
   const [projects, setProjects] = useState<SourceProject[]>([]);
   const [sourceProjectId, setSourceProjectId] = useState("");
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -248,7 +252,7 @@ export function MvAssetImageImportDialog({
                       className={`flex min-h-9 w-full items-center gap-1.5 rounded-lg px-2 py-1 text-start text-sm transition-colors ${index === activeProjectIndex ? "bg-sky-50 text-sky-900" : "text-slate-800 hover:bg-slate-50"}`}>
                       <span className="min-w-0 flex-1 truncate font-semibold" title={project.name}>
                         {project.name}
-                        {project.referenceNumber ? <span className="ms-1.5 text-[10px] font-normal text-slate-500">#{project.referenceNumber}</span> : null}
+                        {project.referenceNumber ? <span className="ms-1.5 text-[10px] font-normal text-slate-500"><bdi dir="ltr">#{project.referenceNumber}</bdi></span> : null}
                       </span>
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-slate-600"
                         title={t("assetImages.import.projectFolders", { count: number.format(project.folderCount) })}
@@ -286,7 +290,7 @@ export function MvAssetImageImportDialog({
                   {isCompleted ? <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" /> : null}
                   {isCompleted ? t("assetImages.import.completed") : job.state === "failed" ? t("assetImages.import.failed") : t("assetImages.import.inProgress")}
                 </span>
-                <span>{number.format(percent)}%</span>
+                <span>{percentFormat.format(percent / 100)}</span>
               </div>
               <div role="progressbar" aria-label={t("assetImages.import.progress")}
                 aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}

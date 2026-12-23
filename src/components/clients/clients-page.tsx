@@ -53,7 +53,7 @@ import type {
   TemplateFieldType,
 } from "@/lib/types/clients";
 import { cn } from "@/lib/utils";
-import { useProductPermissions } from "@/hooks/use-product-permissions";
+import { NoPagePermission, useProductPermissions } from "@/hooks/use-product-permissions";
 import {
   AlertTriangle,
   Building2,
@@ -175,7 +175,8 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore
     }
-    throw new Error(message);
+    // ‎status‎ للصفحة فقط (‎403‎ على القراءة = لا صلاحية)؛ العمليات تعرض رسالة الخادم كما كانت.
+    throw Object.assign(new Error(message), { status: res.status });
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -394,6 +395,8 @@ export default function ClientsPage({
   const [formTemplates, setFormTemplates] = useState<FormTemplate[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
+  /** الخادم رد ‎403‎ على قائمة العملاء: لا صلاحية لهذه الصفحة. */
+  const [forbidden, setForbidden] = useState(false);
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -447,12 +450,15 @@ export default function ClientsPage({
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    /** ‎403‎ على واحدة من القراءات الثلاث فقط = لا صلاحية للصفحة؛ فشل الإنشاء الأول (POST) يبقى رسالة. */
+    let reading = true;
     try {
       let [types, tps, cls] = await Promise.all([
         apiJson<ClientType[]>(withProductQuery("/api/client-types")),
         apiJson<FormTemplate[]>(withProductQuery("/api/form-templates")),
         apiJson<Client[]>(withProductQuery("/api/clients")),
       ]);
+      reading = false;
       if (isMachineProduct) {
         if (types.length === 0) {
           const created = await apiJson<ClientType>("/api/client-types", {
@@ -489,7 +495,12 @@ export default function ClientsPage({
       setClientTypes(types);
       setFormTemplates(tps);
       setClients(cls);
+      setForbidden(false);
     } catch (e) {
+      if (reading && (e as { status?: number } | null)?.status === 403) {
+        setForbidden(true);
+        return;
+      }
       toast({
         title: "تعذر التحميل",
         description: e instanceof Error ? e.message : "حدث خطأ",
@@ -1109,6 +1120,8 @@ export default function ClientsPage({
     }
   }
 
+  if (forbidden) return <NoPagePermission fallbackHref={isMachineProduct ? "/machine-valuation/projects" : "/"} />;
+
   return (
     <div className="mx-auto w-full max-w-[1400px] px-1.5 py-2 space-y-1.5">
       {/* ─── Header ─── */}
@@ -1250,7 +1263,7 @@ export default function ClientsPage({
                   >
                     <span className="block font-semibold text-slate-800">{client.name}</span>
                     <span className="mt-0.5 block text-slate-500">
-                      {[client.phone, client.email].filter(Boolean).join(" · ") || "بدون بيانات تواصل"}
+                      {[client.phone, client.email].filter(Boolean).length ? <bdi dir="ltr">{[client.phone, client.email].filter(Boolean).join(" · ")}</bdi> : "بدون بيانات تواصل"}
                     </span>
                   </button>
                 ))}

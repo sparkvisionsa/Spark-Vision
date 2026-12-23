@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { mvBackendOriginForProxy } from "@/lib/mv-backend-origin";
+import { trustedForwardedFor } from "@/lib/mv-forwarded-for";
+import { foreignOriginResponse } from "@/lib/mv-origin-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,6 +20,7 @@ const FORWARD_HEADERS = [
   "x-csrf-token",
   "x-upload-offset",
   "x-upload-length",
+  "user-agent",
   "x-request-id", "x-sv-client-id",
 ] as const;
 
@@ -43,6 +46,8 @@ function collectSetCookieHeaders(upstream: Response): string[] {
 }
 
 async function proxyApiPathToBackend(request: NextRequest, context: RouteCtx) {
+  const forbidden = foreignOriginResponse(request);
+  if (forbidden) return forbidden;
   const { path = [] } = await context.params;
   if (path.length === 0 || path.some((segment) => segment === ".." || segment.includes("\\"))) {
     return NextResponse.json({ error: "invalid_api_path" }, { status: 400 });
@@ -57,6 +62,9 @@ async function proxyApiPathToBackend(request: NextRequest, context: RouteCtx) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // ‎X-Forwarded-For‎ من العميل قابل للتزوير: لا يُمرَّر إلا خلف بروكسي موثوق، وآخر قيمة فقط (التي أضافها البروكسي).
+  const trustedClientIp = trustedForwardedFor(request.headers.get("x-forwarded-for"));
+  if (trustedClientIp) headers.set("x-forwarded-for", trustedClientIp);
 
   const method = request.method.toUpperCase();
   const init: RequestInit & { duplex?: "half" } = {

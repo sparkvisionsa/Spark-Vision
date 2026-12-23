@@ -6,7 +6,7 @@ import { ImageIcon, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { patchMvSubprojectPicAsset, mvPicAssetImagesToPatchPayload, MvPicAssetPanel } from "./mv-pic-asset-panel";
+import { patchMvSubprojectPicAsset, mvPicAssetImagesRemovalPatch, MvPicAssetPanel } from "./mv-pic-asset-panel";
 import { MvEmptyState, MvErrorState, MvPageLoading, MvTopBar } from "./mv-ui";
 import { MvProjectReportHeader } from "./mv-simple-report-navigation";
 import { MvWorkflowPageFrame, MvWorkflowPageScrollBody } from "./mv-workflow-page-frame";
@@ -218,9 +218,11 @@ export default function MvAssetImagesSystemWorkspace({ projectId, projectName }:
         for (const idx of sorted) {
           if (idx >= 0 && idx < nextImages.length) nextImages.splice(idx, 1);
         }
-        const updated = await patchMvSubprojectPicAsset(projectId, subId, {
-          images: mvPicAssetImagesToPatchPayload(nextImages),
-        });
+        const updated = await patchMvSubprojectPicAsset(
+          projectId,
+          subId,
+          mvPicAssetImagesRemovalPatch(block.picAsset.images ?? [], nextImages),
+        );
         serverBySub.set(subId, updated);
       }
       if (serverBySub.size > 0) {

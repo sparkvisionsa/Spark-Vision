@@ -1,3 +1,5 @@
+import { writeStorageOrForget } from "./mv-workflow-session-cache";
+
 /**
  * نطاقات اختيار لمرحلة توليد التقرير (PDF) — تُحفَظ مؤقتاً لحين بناء مُولّد الملف.
  */
@@ -33,5 +35,5 @@ export function readReportSlice(projectId: string): MvValuationReportSlice | nul
 
 export function writeReportSlice(projectId: string, slice: MvValuationReportSlice) {
   if (typeof window === "undefined") return;
-  window.sessionStorage.setItem(reportSliceStorageKey(projectId), JSON.stringify(slice));
+  writeStorageOrForget(window.sessionStorage, reportSliceStorageKey(projectId), () => JSON.stringify(slice));
 }

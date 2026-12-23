@@ -189,7 +189,7 @@ function MachineSidebarAccount() {
       >
         {userInitials(displayName)}
       </span>
-      {!collapsed ? <span className="min-w-0 flex-1 truncate font-medium">{displayName}</span> : null}
+      {!collapsed ? <span className="min-w-0 flex-1 truncate font-medium"><bdi>{displayName}</bdi></span> : null}
     </Link>
   );
 }

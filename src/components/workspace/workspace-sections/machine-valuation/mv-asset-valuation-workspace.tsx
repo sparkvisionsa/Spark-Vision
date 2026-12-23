@@ -22,7 +22,9 @@ import {
   type AssetValuationHostAsset,
 } from "./asset-valuation/asset-valuation-engine";
 import MvAssetReportImageDialog from "./mv-asset-report-image-dialog";
+import { MvAssetFinalValueDialog, useAssetFinalValueSync } from "./mv-asset-final-value-sync";
 import { removeReportImagesOfIncompleteAsset } from "./mv-asset-report-image-publish";
+import { takeGatedProjectSummary } from "./mv-project-summary-loader";
 import {
   NO_FOLDER,
   createAssetValuationApi,
@@ -32,6 +34,8 @@ import {
   type AssetValuationRegistry,
 } from "./asset-valuation/asset-valuation-host";
 import { normalizeValuationSettings } from "./asset-valuation/asset-valuation-defaults";
+import { parseLocalizedNumber, parseStrictLocalizedNumber } from "@/lib/normalize-arabic-search";
+import { assetFinalValue } from "./mv-asset-final-value";
 import { ASSET_CONDITION_AR, dedupeAssetConditionList, matchAssetConditionOption } from "./mv-asset-condition";
 import {
   avMarkup,
@@ -50,6 +54,9 @@ import {
 } from "./mv-valuation-settings-api";
 
 const FONT_LINK_ID = "mv-asset-valuation-font";
+/** شريط التقدم في رأس الصفحة: النص ينزل سطرًا بدل أن يُقص (العرض كما هو). */
+const PAGE_TEXT_FIT_CSS =
+  ".top .progress .row{white-space:normal;align-items:flex-start;gap:4px}.top .progress .row span{min-width:0;line-height:1.3;overflow-wrap:anywhere}";
 const FONT_HREF =
   "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap";
 
@@ -65,6 +72,66 @@ interface AssetValuationData {
   seeded: boolean;
   /** حُذفت من قائمة «الحالة» خيارات مكررة؛ تُحفظ القائمة النظيفة في المشروع مرة واحدة. */
   conditionsCleaned: boolean;
+  /** بصمة صور وملاحظات كل أصل كما وصلت في الملخص: تغيّرها يعيد تحميل صور الأصل. */
+  mediaKeys: Record<string, string>;
+}
+
+type SummaryPicAsset = Parameters<typeof hostAssetFromPic>[3];
+
+/**
+ * مفاتيح الصور الواصلة في الملخص (‎fileId‎ أو الرابط) مع أعدادها.
+ * بلا ‎updatedAt‎: التقييم محفوظ في الوثيقة نفسها، فتعديل قيمة كان يعيد تحميل الصور وقراءة اللوحة.
+ */
+function picAssetMediaKey(pic: SummaryPicAsset): string {
+  const imageKeys = (pic.images ?? []).map((image) => image.fileId || image.url || ("_id" in image ? String(image._id ?? "") : ""));
+  return JSON.stringify([
+    imageKeys,
+    pic.imageCount ?? null,
+    pic.photoCount ?? null,
+    pic.reportImageCount ?? null,
+    pic.voiceNoteCount ?? null,
+  ]);
+}
+
+/** الصور المحمّلة سابقًا (‎loadDetail‎) تبقى لأصل لم تتغيّر صوره؛ الملخص لا يحملها. */
+function keepLoadedImages(current: AssetValuationData, next: AssetValuationData) {
+  for (const [id, images] of current.registry.images) {
+    if (next.registry.assets.has(id) && current.mediaKeys[id] === next.mediaKeys[id]) {
+      next.registry.images.set(id, images);
+    }
+  }
+}
+
+/** ما لا يدمجه المحرّك أثناء التشغيل (الإعدادات واسم المشروع وسنة التقييم والقالب). */
+function engineShellKey(data: AssetValuationData): string {
+  return JSON.stringify([
+    data.project?.name ?? null,
+    data.project?.reportData?.valuationDate ?? null,
+    data.settings,
+    data.template ? [data.template.updatedAt ?? null, data.template.source ?? null] : null,
+  ]);
+}
+
+/** سنة تاريخ التقييم المحفوظ (‎YYYY-MM-DD‎ ولو بعده وقت، مثل الخادم)، أو ‎null‎ إن لم يُكتب. */
+function valuationYearOf(date: unknown): number | null {
+  const match = /^(\d{4})-\d{2}-\d{2}/.exec(String(date ?? "").trim());
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * ما تعرضه صفحة التقييم من البيانات: إن لم يتغيّر بعد تحديث لحظي لا تُعاد بناء الصفحة
+ * (تبقى حالة التمرير والجداول المفتوحة كما هي).
+ */
+function engineViewKey(data: AssetValuationData): string {
+  return JSON.stringify([
+    data.project?.name ?? null,
+    data.project?.reportData?.valuationDate ?? null,
+    data.settings,
+    data.folders,
+    data.assets,
+    data.mediaKeys,
+    data.template ? [data.template.updatedAt ?? null, data.template.source ?? null] : null,
+  ]);
 }
 
 /** «✓ التقييم مكتمل» في قيمة ‎valuation‎ المرسلة للحفظ. */
@@ -107,6 +174,7 @@ function buildAssetValuationData(
 
   const folders: string[] = [];
   const assets: AssetValuationHostAsset[] = [];
+  const mediaKeys: Record<string, string> = {};
   for (const { sub, picAsset } of entries) {
     if (!picAsset) {
       const path = folderPath(sub, true);
@@ -117,6 +185,7 @@ function buildAssetValuationData(
     const city = folderPath(sub, false) || NO_FOLDER;
     const asset = hostAssetFromPic(sub._id, sub.name, city, picAsset);
     registry.assets.set(sub._id, { picAssetId: picAsset._id, parentId: sub.parent, name: asset.name });
+    mediaKeys[sub._id] = picAssetMediaKey(picAsset);
     assets.push(asset);
   }
   // المجلدات التي تحتوي أصولًا فقط من خلال مجلدات فرعية تبقى ظاهرة بمساراتها الكاملة.
@@ -135,7 +204,7 @@ function buildAssetValuationData(
   // حالة الأصل القادمة من قاعدة البيانات (غالبًا إنجليزية مثل ‎poor‎) تُطابق خيارها الموجود في القائمة (‎رديء‎)
   const condOptions = conditionNames(settings);
   for (const asset of assets) asset.cond = matchAssetConditionOption(asset.cond, condOptions);
-  return { project, settings, folders, assets, registry, template, seeded, conditionsCleaned };
+  return { project, settings, folders, assets, registry, template, seeded, conditionsCleaned, mediaKeys };
 }
 
 /** أسماء قائمة «الحالة» في إعدادات المشروع، أو القائمة الافتراضية. */
@@ -175,7 +244,7 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
         'title="صورة لجداول التقييم تُضاف إلى «حسابات القيمة» في التقرير النهائي"',
         'title="إعداد وإضافة جداول التقييم إلى التقرير النهائي"',
       ).replace("صورة للتقرير</button>", "جداول التقييم للتقرير</button>");
-      return `<style>${avStyles(ASSET_VALUATION_CSS, lang, tr)}</style>${avMarkup(markup, lang, tr)}`;
+      return `<style>${avStyles(ASSET_VALUATION_CSS, lang, tr)}${PAGE_TEXT_FIT_CSS}</style>${avMarkup(markup, lang, tr)}`;
     },
     [lang, tr],
   );
@@ -189,7 +258,18 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   const [error, setError] = useState<string | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  /** يعيد رسم رأس الصفحة بعد تحديث لحظي لم يغيّر ما تعرضه صفحة التقييم. */
+  const [, setProjectRefreshTick] = useState(0);
+  /** يضعه تركيب المحرّك: يدمج تحديث زميل في الصفحة دون هدمها (‎false‎ = تعذّر، فتُبنى من جديد). */
+  const remoteMergeRef = useRef<((current: AssetValuationData, next: AssetValuationData) => boolean) | null>(null);
   const [pendingWrites, setPendingWrites] = useState(0);
+  /** عدد الكتابات الجارية الآن (نسخة متزامنة من ‎pendingWrites‎ تُقرأ عند وصول رد التحديث). */
+  const pendingWritesRef = useRef(0);
+  /** يزيد عند بدء كل كتابة وعند انتهائها: رد تحديث بدأ قبل تغيّره قد لا يحوي تلك الكتابة. */
+  const writeSeqRef = useRef(0);
+  /** رد تحديث لم يُطبَّق لأن كتابة كانت جارية؛ يُطلب من جديد بعد انتهاء الكتابات. */
+  const refreshAfterWritesRef = useRef(false);
+  const [refreshAfterWritesTick, setRefreshAfterWritesTick] = useState(0);
   const [hasLocalDraft, setHasLocalDraft] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const expandedRef = useRef(false);
@@ -202,6 +282,14 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   /** «صورة للتقرير»: مصدر بيانات الأصول من الصفحة المركّبة حاليًا. */
   const reportSourceRef = useRef<AssetReportSource | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  /** القيمة النهائية في بيانات التقرير = مجموع الأصول. */
+  const finalValue = useAssetFinalValueSync(projectId);
+  const { assetsLoaded, assetSaved, assetAdded, assetRemoved } = finalValue;
+  const assetsLoadedRef = useRef(assetsLoaded);
+  assetsLoadedRef.current = assetsLoaded;
+  useEffect(() => {
+    if (data) assetsLoaded(data.assets.map((asset) => ({ id: asset.id, done: isValuationDone(asset.valuation) })));
+  }, [assetsLoaded, data]);
 
   useEffect(() => {
     ensureFontLoaded();
@@ -213,18 +301,58 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
         setLoading(true);
         setError(null);
       }
+      const writeSeqAtStart = writeSeqRef.current;
+      const writingAtStart = pendingWritesRef.current > 0;
       try {
         // إعدادات التقييم الافتراضية لا توقف فتح الصفحة إن تعذّر جلبها
         const templateRequest = fetchValuationSettings().catch(() => null);
-        const response = await fetch(
-          `/api/mv/projects/${encodeURIComponent(projectId)}?picAssetMode=summary`,
-          { credentials: "include", cache: "no-store", signal },
-        );
-        if (!response.ok) throw new Error(await readResponseError(response));
-        const payload = (await response.json()) as { project?: MvProject; subProjects?: MvSubProject[] };
+        // أول تحميل بعد بوابة المشروع: ردها نفسه (قبل ثوانٍ) بدل طلب ثانٍ
+        const handedOff = background ? null : takeGatedProjectSummary(projectId);
+        let payload: { project?: MvProject; subProjects?: MvSubProject[] };
+        if (handedOff) {
+          payload = handedOff;
+        } else {
+          const response = await fetch(
+            `/api/mv/projects/${encodeURIComponent(projectId)}?picAssetMode=summary`,
+            { credentials: "include", cache: "no-store", signal },
+          );
+          if (!response.ok) throw new Error(await readResponseError(response, trRef.current));
+          payload = (await response.json()) as { project?: MvProject; subProjects?: MvSubProject[] };
+        }
         const template = await templateRequest;
         if (signal?.aborted) return;
-        setData(buildAssetValuationData(payload.project ?? null, payload.subProjects ?? [], template));
+        if (
+          background &&
+          dataRef.current &&
+          (writingAtStart || pendingWritesRef.current > 0 || writeSeqRef.current !== writeSeqAtStart)
+        ) {
+          // الرد قد يكون أقدم من حفظ جارٍ أو انتهى أثناء الطلب: تطبيقه يرجّع الشاشة وأساس الحفظ لما قبل الحفظ.
+          // لا يُطبَّق، ويُطلب من جديد بعد انتهاء الكتابات.
+          refreshAfterWritesRef.current = true;
+          setRefreshAfterWritesTick((tick) => tick + 1);
+          return;
+        }
+        const next = buildAssetValuationData(payload.project ?? null, payload.subProjects ?? [], template);
+        const current = dataRef.current;
+        if (background && current && !next.seeded && !next.conditionsCleaned) {
+          if (engineViewKey(current) === engineViewKey(next)) {
+            // تحديث زميل لا يمس ما في الصفحة: نحدّث المراجع فقط، والصور المحمّلة تبقى
+            keepLoadedImages(current, next);
+            current.project = next.project;
+            current.registry = next.registry;
+            current.template = next.template;
+            setProjectRefreshTick((tick) => tick + 1);
+            setError(null);
+            return;
+          }
+          if (engineShellKey(current) === engineShellKey(next) && remoteMergeRef.current?.(current, next)) {
+            // تغيّرت أصول أو مجلدات فقط: تُدمج في الصفحة المفتوحة بدل هدمها
+            setProjectRefreshTick((tick) => tick + 1);
+            setError(null);
+            return;
+          }
+        }
+        setData(next);
         setError(null);
       } catch (loadError) {
         if (signal?.aborted) return;
@@ -248,10 +376,14 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
 
   /** Keep socket refreshes behind local writes; the latest queued event runs on release. */
   const trackWrite = useCallback(async <T,>(write: () => Promise<T>): Promise<T> => {
+    pendingWritesRef.current += 1;
+    writeSeqRef.current += 1;
     setPendingWrites((count) => count + 1);
     try {
       return await write();
     } finally {
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      writeSeqRef.current += 1;
       setPendingWrites((count) => Math.max(0, count - 1));
     }
   }, []);
@@ -267,10 +399,18 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       "valuation-excel-files",
       "inspectorFiles",
       "valuation-settings",
+      "final-value",
     ],
     paused: loading || pendingWrites > 0 || hasLocalDraft || reportOpen,
     minIntervalMs: 1200,
   });
+
+  /** تحديث أُجّل لأن كتابة كانت جارية: يُطلب من جديد عند انتهاء الكتابات (بشروط إيقاف التحديث اللحظي نفسها). */
+  useEffect(() => {
+    if (!refreshAfterWritesRef.current || loading || pendingWrites > 0 || hasLocalDraft || reportOpen) return;
+    refreshAfterWritesRef.current = false;
+    void load({ background: true });
+  }, [hasLocalDraft, load, loading, pendingWrites, refreshAfterWritesTick, reportOpen]);
 
   const hostApi = useMemo(
     () =>
@@ -322,6 +462,15 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       const out = { ...body };
       if ("condition" in out) out.condition = vocab.toAr(out.condition);
       if ("valuation" in out) out.valuation = vocab.toAr(out.valuation);
+      if ("valuationBase" in out) out.valuationBase = vocab.toAr(out.valuationBase);
+      // سنة الصنع والعداد المكتوبان بأرقام عربية أو فارسية («٢٠١٩» ← 2019) يُرسلان رقمًا؛
+      // النص اللاتيني يبقى كما كان (الخادم يحوّل «2019» بنفسه، و«120,000» يبقى نصًا كما كُتب)
+      for (const key of ["manufactureYear", "kilometersDriven"] as const) {
+        const raw = out[key];
+        if (typeof raw !== "string" || !/[٠-٩۰-۹٫٬]/.test(raw)) continue;
+        const parsed = parseStrictLocalizedNumber(raw);
+        if (parsed != null) out[key] = parsed;
+      }
       return out;
     };
     const templateInfo = (record: ValuationSettingsRecord | null) =>
@@ -332,8 +481,13 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       dir: lang === "en" ? "ltr" : "rtl",
       // المسودات غير المحفوظة بلغة الواجهة؛ لا تختلط مسودة إنجليزية بالعربية
       draftKey: `mv:asset-valuation:${projectId}${lang === "en" ? ":en" : ""}`,
+      // «12٫5» والأرقام العربية والفارسية (نفس جدول البحث)، والقيمة النهائية للأصل من دالة واحدة
+      parseNumber: parseLocalizedNumber,
+      assetFinalValue,
       // اسم ملف «تصدير إكسل» = اسم الخيار + اسم المشروع
       projectName: data.project?.name?.trim() ?? "",
+      // سنة التقييم الفارغة في أسلوب التكلفة = سنة تاريخ التقييم (كما في حزمة «قيمة» والقيمة النهائية على الخادم)
+      valuationYear: valuationYearOf(data.project?.reportData?.valuationDate),
       settings: vocab.toEn(data.settings),
       folders: data.folders.map(cityOf),
       assets: data.assets.map(assetToPage),
@@ -345,6 +499,7 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
             console.warn("asset report image cleanup failed", cleanupError),
           );
         }
+        if ("valuation" in body) assetSaved(id, isValuationDone(body.valuation));
         return result;
       },
       saveSettings: (settings) => trackWrite(() => hostApi.saveSettings(vocab.toAr(settings))),
@@ -354,9 +509,17 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       readPlate: (id, key, src) => trackWrite(() => hostApi.readPlate(id, key, src)),
       transcribeVoice: (id, clip) => trackWrite(() => hostApi.transcribeVoice(id, clip)),
       updateAsset: (id, change) => trackWrite(() => hostApi.updateAsset(id, change)),
-      deleteAsset: (id) => trackWrite(() => hostApi.deleteAsset(id)),
+      deleteAsset: async (id) => {
+        const result = await trackWrite(() => hostApi.deleteAsset(id));
+        assetRemoved(id);
+        return result;
+      },
       createFolder: (path) => trackWrite(() => hostApi.createFolder(path)),
-      createAsset: async (name, folder) => assetToPage(await trackWrite(() => hostApi.createAsset(name, folder))),
+      createAsset: async (name, folder) => {
+        const asset = await trackWrite(() => hostApi.createAsset(name, folder));
+        assetAdded(asset.id);
+        return assetToPage(asset);
+      },
       renameFolder: (path, name) => trackWrite(() => hostApi.renameFolder(path, name)),
       deleteFolder: (path) => trackWrite(() => hostApi.deleteFolder(path)),
       expanded: expandedRef.current,
@@ -398,8 +561,31 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       syncDraftState();
       const draftObserver = body ? new MutationObserver(syncDraftState) : null;
       draftObserver?.observe(body!, { attributes: true, attributeFilter: ["class"] });
+      remoteMergeRef.current = (current, next) => {
+        if (!api.applyRemote) return false;
+        const changedMedia = new Set(
+          next.assets.filter((asset) => current.mediaKeys[asset.id] !== next.mediaKeys[asset.id]).map((asset) => asset.id),
+        );
+        keepLoadedImages(current, next);
+        // المحرّك قد يطلب صور أصل فورًا: السجل الجديد (بمعرّفات الأصول الجديدة) قبل الدمج
+        const previousRegistry = current.registry;
+        current.registry = next.registry;
+        const merged = api.applyRemote(next.assets.map(assetToPage), next.folders.map(cityOf), changedMedia) === true;
+        if (!merged) {
+          current.registry = previousRegistry;
+          return false;
+        }
+        current.project = next.project;
+        current.template = next.template;
+        current.assets = next.assets;
+        current.folders = next.folders;
+        current.mediaKeys = next.mediaKeys;
+        assetsLoadedRef.current(next.assets.map((asset) => ({ id: asset.id, done: isValuationDone(asset.valuation) })));
+        return true;
+      };
       const previousDestroy = destroy;
       destroy = () => {
+        remoteMergeRef.current = null;
         draftObserver?.disconnect();
         setHasLocalDraft(false);
         previousDestroy?.();
@@ -414,7 +600,7 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       destroy?.();
       shadow.innerHTML = "";
     };
-  }, [applyExpanded, data, hostApi, lang, pageHtml, projectId, tr, trackWrite, vocab]);
+  }, [applyExpanded, assetAdded, assetRemoved, assetSaved, data, hostApi, lang, pageHtml, projectId, tr, trackWrite, vocab]);
 
   // يغادر المستخدم الصفحة وهي ممددة: لا نترك الواجهة مغطاة.
   useEffect(() => () => {
@@ -487,6 +673,7 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
           navigate(mvSimpleReportStepHref(projectId, "final-report"));
         }}
       />
+      {!reportOpen ? <MvAssetFinalValueDialog sync={finalValue} /> : null}
     </MvWorkflowPageFrame>
   );
 }

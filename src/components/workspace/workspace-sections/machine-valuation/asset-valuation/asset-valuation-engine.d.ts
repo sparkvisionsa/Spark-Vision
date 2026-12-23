@@ -89,6 +89,12 @@ export interface AssetValuationHost {
   readPlate(id: string, key: string, src?: string): Promise<AssetValuationPlateRead>;
   /** اسم المشروع — يُضاف لاسم ملف «تصدير إكسل» بعد اسم الخيار المختار. */
   projectName?: string;
+  /** يقرأ رقمًا مكتوبًا بأي لوحة مفاتيح («12٫5»، «١٬٢٠٠»، «۱۲»)؛ بدونه القراءة القديمة. */
+  parseNumber?(value: unknown): number | null;
+  /** القيمة النهائية للأصل (‎mv-asset-final-value.ts‎): نفس معادلة الرأي والإكسل وحزمة «قيمة». */
+  assetFinalValue?(input: { opinion: number | null; quantity: number | null; removeDecimals: boolean }): { unit: number; total: number } | null;
+  /** سنة «تاريخ التقييم» في بيانات التقرير: سنة التقييم الافتراضية في أسلوب التكلفة. بدونها سنة الجهاز. */
+  valuationYear?: number | null;
   /** يحوّل ملاحظة صوتية إلى نص (Gemini على الخادم). بدونها لا يظهر التحويل في بطاقة الملاحظة الصوتية. */
   transcribeVoice?(id: string, clip: { key: string; src: string }): Promise<AssetValuationVoiceTranscript>;
   updateAsset(id: string, change: { name?: string; folder?: string }): Promise<unknown>;
@@ -116,6 +122,12 @@ export interface AssetValuationHost {
   tr?(text: string): string;
   /** اتجاه الصفحة؛ «ltr» يعكس السحب والأسهم ومواضع القوائم. الافتراضي «rtl». */
   dir?: "rtl" | "ltr";
+  /**
+   * تضعه الصفحة عند التركيب: يدمج أصول الخادم (تحديث زميل) دون هدم الصفحة.
+   * ‎changedMedia‎: معرّفات أصول تغيّرت صورها أو ملاحظاتها الصوتية فتُعاد للتحميل.
+   * يرجع ‎false‎ إن تعذّر الدمج (تعديل غير محفوظ أو طلب جارٍ) فيعيد المضيف بناء الصفحة.
+   */
+  applyRemote?(assets: AssetValuationHostAsset[], folders: string[], changedMedia: Set<string>): boolean;
 }
 
 /* ───────── «صورة للتقرير»: بيانات الأصل وحساباته كما تعرضها الصفحة ───────── */

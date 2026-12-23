@@ -95,6 +95,7 @@ import { writeReportSlice, type MvValuationReportSlice } from "./mv-valuation-re
 import type { MvProject, MvProjectReportData } from "./types"
 import { mvErrorMessage, mvFetchJson } from "./mv-api-client";
 import { useMvI18n } from "./mv-i18n";
+import { mvDisplaySheetName } from "./mv-display-text";
 
 const EXCEL_ACCEPT =
   ".xlsx,.xlsm,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroenabled.12,application/vnd.ms-excel,text/csv";
@@ -2372,7 +2373,7 @@ function ValuationExcelCropGrid({
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="max-w-[200px] truncate text-[11px] font-bold text-slate-800" title={sheet.name}>
-            {cleanAccountingText(sheet.name)}
+            {mvDisplaySheetName(cleanAccountingText(sheet.name))}
           </span>
           <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
             {sheet.rows.length} صف · {sheet.headers.length} عمود
@@ -3094,10 +3095,34 @@ export default function MvValuationAccountingWorkspace({
       writeVisitedSimpleReportSteps(projectId, [...visited, "valuation-accounting"]);
     }
   }, [loadProject, projectId]);
+  // تعديل زميل (أو تبويب آخر) يصل هنا مباشرة. لا يُطبَّق فوق حفظ لم ينتهِ، ولا أثناء نافذة مفتوحة
+  // (معاينة رفع، شبكة الإكسيل، تحديد جزء من صورة)؛ يُطبَّق آخر ما وصل فور إغلاقها.
+  const liveHeld = Boolean(pendingUploadPreview || excelGridOpen || mediaSelection);
+  const liveHeldRef = useRef(liveHeld);
+  liveHeldRef.current = liveHeld;
+  const liveMissedRef = useRef(false);
   useEffect(() => watchAttachmentSnapshot(projectId, (fresh) => {
-    if (pendingAccountingSaveRef.current || accountingFlushInFlightRef.current) return false;
+    if (pendingAccountingSaveRef.current || accountingFlushInFlightRef.current || liveHeldRef.current) {
+      liveMissedRef.current = true;
+      return false;
+    }
+    liveMissedRef.current = false;
     setProject((current) => ({ ...current, ...fresh } as MvProject));
   }), [projectId]);
+  useEffect(() => {
+    if (liveHeld || !liveMissedRef.current) return;
+    let cancelled = false;
+    void fetchAttachmentSnapshot(projectId)
+      .then((fresh) => {
+        if (cancelled || liveHeldRef.current || pendingAccountingSaveRef.current || accountingFlushInFlightRef.current) return;
+        liveMissedRef.current = false;
+        setProject((current) => ({ ...current, ...fresh } as MvProject));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [liveHeld, projectId]);
 
 
   const serverWorkspaceKey = useMemo(
@@ -4048,34 +4073,32 @@ export default function MvValuationAccountingWorkspace({
   }, [addCapturedImage, editorSource, mediaSelection, pdfPage, toast]);
 
   const handleIncludeInReport = useCallback(
-    async (checked: boolean) => {
+    async (checked: boolean, previous: boolean) => {
       if (!canEdit) return;
       persistStore((current) => ({ ...current, includeInReport: checked }));
-      const currentReportData: MvProjectReportData = project?.reportData ?? {};
       try {
+        // الحقل الذي تغيّر فقط: الخادم يدمج ‎reportData‎ مفتاحًا مفتاحًا، فلا تُمسح تعديلات تبويب آخر
         const response = await fetch(`/api/mv/projects/${projectId}`, {
           method: "PATCH",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            reportData: {
-              ...currentReportData,
-              includeValuationAccountImages: checked,
-            },
-          }),
+          body: JSON.stringify({ reportData: { includeValuationAccountImages: checked } }),
         });
-        if (response.ok) {
-          const data = (await response.json()) as { project?: MvProject };
-          if (data.project) setProject(data.project);
-        }
+        if (!response.ok) throw new Error(String(response.status));
+        const data = (await response.json()) as { project?: MvProject };
+        if (data.project) setProject(data.project);
       } catch {
+        // الحفظ فشل: الزر يرجع لقيمته قبل هذا الضغط (لا عكس ‎checked‎)، وإن ضُغط بعده لا يُلمس اختيار أحدث
+        persistStore((current) =>
+          current.includeInReport === checked ? { ...current, includeInReport: previous } : current,
+        );
         toast({
           variant: "destructive",
-          description: "تم حفظ الاختيار محلياً، لكن تعذر تحديث بيانات المشروع الآن.",
+          description: t("valuation.includeInReportSaveFailed"),
         });
       }
     },
-    [canEdit, persistStore, project?.reportData, projectId, toast],
+    [canEdit, persistStore, projectId, t, toast],
   );
 
   const projectName = project?.name ?? projectId;
@@ -4178,7 +4201,7 @@ export default function MvValuationAccountingWorkspace({
               {canEdit ? <label className={cn("flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 font-bold text-slate-700", embedded ? "h-8 text-[11px]" : "h-9 gap-2 px-3 text-[12px]")}>
                 <Switch
                   checked={store.includeInReport}
-                  onCheckedChange={(checked) => void handleIncludeInReport(checked)}
+                  onCheckedChange={(checked) => void handleIncludeInReport(checked, store.includeInReport)}
                   dir="ltr"
                 />
                 {t("valuation.showImagesInReport")}
@@ -4282,7 +4305,10 @@ export default function MvValuationAccountingWorkspace({
                   void readDroppedAttachmentFiles(event.dataTransfer).then(files => {
                     const supported = files.filter(file => /\.(xlsx?|xlsm|csv|pdf|jpe?g|png|gif|webp|bmp)$/i.test(file.name));
                     return commitUpload("image", supported, activeApproach);
-                  }).catch(error => toast({ variant: "destructive", description: String(error) }));
+                  }).catch(error => {
+                    console.error("accounting drop upload failed", error);
+                    toast({ variant: "destructive", description: t("valuation.droppedFilesFailed") });
+                  });
                 }}
               >
                 <div className={cn("flex flex-wrap items-center justify-between gap-2 border-b border-slate-100", embedded ? "hidden" : "pb-3")}>
@@ -4538,7 +4564,7 @@ export default function MvValuationAccountingWorkspace({
                                       key={`${sheet.importId}::${sheet.sheetName}`}
                                       value={`${sheet.importId}::${sheet.sheetName}`}
                                     >
-                                      {sheet.sheetName} - {sheet.rowCount} صف / {sheet.columnCount} عمود
+                                      {mvDisplaySheetName(sheet.sheetName)} - {sheet.rowCount} صف / {sheet.columnCount} عمود
                                     </SelectItem>
                                   ))}
                                 </SelectContent>

@@ -60,7 +60,7 @@ function EmbeddedAccount({ isArabic }: { isArabic: boolean }) {
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-[10px] font-semibold text-white" aria-hidden>
         {userInitials(displayName)}
       </span>
-      <span className="min-w-0 flex-1 truncate font-medium">{displayName}</span>
+      <span className="min-w-0 flex-1 truncate font-medium"><bdi>{displayName}</bdi></span>
     </Link>
   );
 }
