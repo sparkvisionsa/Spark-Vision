@@ -339,6 +339,10 @@ details.legend .lg-b{display:flex;flex-direction:column;gap:3px;padding:0 8px 6p
 @media (max-width:700px) and (max-height:560px){.lb .lb-strip{height:min(var(--sh),20dvh)}}
 """
 
+# نمط صف «متوسط السعر والسوم معًا» المحذوف من تذييل جدول المقارنات (comp_footer_patch.py)
+from comp_footer_patch import patch_css as _comp_footer_css
+css = _comp_footer_css(css)
+
 
 def ts_module(name, value, doc):
     return f"// Generated from asset-review-source — do not edit by hand.\n/** {doc} */\nexport const {name} = {json.dumps(value, ensure_ascii=False)};\n"

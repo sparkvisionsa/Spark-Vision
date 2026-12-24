@@ -93,6 +93,8 @@ export interface AssetValuationHost {
   parseNumber?(value: unknown): number | null;
   /** القيمة النهائية للأصل (‎mv-asset-final-value.ts‎): نفس معادلة الرأي والإكسل وحزمة «قيمة». */
   assetFinalValue?(input: { opinion: number | null; quantity: number | null; removeDecimals: boolean }): { unit: number; total: number } | null;
+  /** نسبة الحالة للمقارن (‎mv-asset-condition-adjustment.ts‎): (درجة المقارن − درجة الأصل) × 10، أو ‎null‎ بلا حساب. بدونها لا حساب تلقائي. */
+  conditionAdjustment?(assetCondition: string, comparableCondition: string): number | null;
   /** سنة «تاريخ التقييم» في بيانات التقرير: سنة التقييم الافتراضية في أسلوب التكلفة. بدونها سنة الجهاز. */
   valuationYear?: number | null;
   /** يحوّل ملاحظة صوتية إلى نص (Gemini على الخادم). بدونها لا يظهر التحويل في بطاقة الملاحظة الصوتية. */

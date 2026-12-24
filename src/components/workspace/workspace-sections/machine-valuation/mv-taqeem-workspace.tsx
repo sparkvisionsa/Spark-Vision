@@ -920,7 +920,7 @@ export default function MvTaqeemWorkspace({ projectId, onNavigate, onProjectName
                     type="button"
                     size="sm"
                     className="h-8 gap-1.5 bg-[#0C447C] text-[11.5px] font-black text-white hover:bg-[#09345f]"
-                    disabled={screen.reportDraft || uploading || busy || action !== null}
+                    disabled={uploading || busy || action !== null}
                     onClick={() => uploadRef.current?.click()}
                   >
                     {action === "pdf"

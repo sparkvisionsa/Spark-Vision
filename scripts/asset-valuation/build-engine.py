@@ -560,6 +560,14 @@ s = _final_value_engine(s)
 from export_incomplete_patch import patch_engine as _export_incomplete_engine
 s = _export_incomplete_engine(s)
 
+# جدول المقارنات: بلا صف «متوسط السعر والسوم معًا» ولا زر «استخدام كقيمة سوقية» (comp_footer_patch.py)
+from comp_footer_patch import patch_engine as _comp_footer_engine
+s = _comp_footer_engine(s)
+
+# نسبة الحالة تلقائيًا في جدول المقارنات: (درجة المقارن − درجة الأصل) × 10 في خانة % للحالة (comp_cond_patch.py)
+from comp_cond_patch import patch_engine as _comp_cond_engine
+s = _comp_cond_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')

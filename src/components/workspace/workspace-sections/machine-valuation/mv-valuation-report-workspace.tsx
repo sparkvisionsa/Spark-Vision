@@ -4821,7 +4821,6 @@ export default function MvValuationReportWorkspace({
                 <MvTaqeemApprovePdfButton
                   projectId={projectId}
                   pdf={exportedPdf}
-                  draft={draftMode}
                   className="h-8 shrink-0 gap-1.5 rounded-lg border-emerald-200 px-2.5 text-[10.5px] font-black text-emerald-800 hover:bg-emerald-50"
                 />
               ) : null}

@@ -1318,7 +1318,6 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
                 <MvTaqeemApprovePdfButton
                   projectId={projectId}
                   pdf={activePreview.pdf}
-                  draft={project?.reportData?.reportPresentationDraft !== false}
                   className="h-8 gap-1.5 rounded-lg border-emerald-200 text-[10.5px] font-black text-emerald-800 hover:bg-emerald-50"
                 />
               ) : null}

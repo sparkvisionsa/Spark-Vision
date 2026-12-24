@@ -36,6 +36,7 @@ import {
 import { normalizeValuationSettings } from "./asset-valuation/asset-valuation-defaults";
 import { parseLocalizedNumber, parseStrictLocalizedNumber } from "@/lib/normalize-arabic-search";
 import { assetFinalValue } from "./mv-asset-final-value";
+import { assetConditionAdjustment } from "./mv-asset-condition-adjustment";
 import { ASSET_CONDITION_AR, dedupeAssetConditionList, matchAssetConditionOption } from "./mv-asset-condition";
 import {
   avMarkup,
@@ -484,6 +485,8 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       // «12٫5» والأرقام العربية والفارسية (نفس جدول البحث)، والقيمة النهائية للأصل من دالة واحدة
       parseNumber: parseLocalizedNumber,
       assetFinalValue,
+      // نسبة الحالة في جدول المقارنات = (درجة المقارن − درجة الأصل) × 10
+      conditionAdjustment: assetConditionAdjustment,
       // اسم ملف «تصدير إكسل» = اسم الخيار + اسم المشروع
       projectName: data.project?.name?.trim() ?? "",
       // سنة التقييم الفارغة في أسلوب التكلفة = سنة تاريخ التقييم (كما في حزمة «قيمة» والقيمة النهائية على الخادم)

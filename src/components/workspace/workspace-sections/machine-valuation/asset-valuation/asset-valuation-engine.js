@@ -406,7 +406,7 @@ function mcCalc(){const x=d(),rows=compsOf(x),box=$("mcBox");CF=colsOf(x);
   box.querySelectorAll('input[data-t="k"]').forEach(inp=>{const v=num(inp.value),td=inp.closest("td");td.classList.toggle("neg",v!=null&&v<0);td.classList.toggle("pos",v!=null&&v>0)});
   rows.forEach((r,i)=>{const eb=effBasis(r);box.querySelectorAll(`td.pc [data-r="${i}"][data-bs]`).forEach(bt=>{const on=bt.dataset.bs===eb;bt.setAttribute("aria-pressed",on);bt.closest("td").classList.toggle("sel",on)})});
   mcSync(x);box.querySelectorAll("tr.adopted [data-adj]").forEach(c=>c.classList.add("adv"));
-  const av=cavg(x),el=$("mcAvg");if(el)el.textContent=av==null?"—":money(av);const ub=$("mcUse");if(ub)ub.disabled=av==null}
+  const av=cavg(x),el=$("mcAvg");if(el)el.textContent=av==null?"—":money(av)}
 function mcFill(x){const box=$("mcBox"),rows=compsOf(x),sub=x.val.subj||{};
   box.querySelectorAll("input[data-t],select[data-t]").forEach(el=>{if(el===SR.activeElement)return;const t=el.dataset.t,r=el.dataset.r;let v;
     if(r==="s")v=sub[el.dataset.f];else{const row=rows[+r];if(!row)return;v=(t==="v"||t==="k")?(((row.f||{})[el.dataset.f]||{})[t]):row[t]}
@@ -416,6 +416,18 @@ function mcFill(x){const box=$("mcBox"),rows=compsOf(x),sub=x.val.subj||{};
 // قيم الأصل في الأعمدة المشتركة مع جدول المقارنات (نفس ما يعرضه صف «الأصل محل التقييم»)
 function compSeed(x){const f={};colsOf(x).forEach(c=>{if(c.mco||c.kind==="atype")return;
   const v=c.kind==="cond"?(x.cond!=null&&CONDS[x.cond]?CONDS[x.cond][0]:""):String((x.specs||{})[c.id]??"").trim();if(v)f[c.id]={v}});return f}
+/* comp_cond_patch: نسبة الحالة تلقائيًا في جدول المقارنات */
+// خانة % لعمود «الحالة» في المقارن = HOST.conditionAdjustment(حالة الأصل، حالة المقارن). ‎true‎ إن تغيّرت.
+const __ccName=i=>i!=null&&CONDS[i]?CONDS[i][0]:"";
+const __ccCol=x=>colsOf(x).find(c=>c.kind==="cond"&&!c.nok);
+function __ccSet(x,r,c){if(typeof HOST.conditionAdjustment!=="function")return false;
+  const v=String(((r.f||{})[c.id]||{}).v||"").trim(),p=HOST.conditionAdjustment(__ccName(x.cond),v);if(p==null||!isFinite(p))return false;
+  const f=r.f||(r.f={}),o=f[c.id]||(f[c.id]={}),k=String(p);if(String(o.k??"")===k)return false;o.k=k;return true}
+// مقارن واحد (تغيّرت حالته، أو جديد)
+function __ccComp(x,r){const c=__ccCol(x);if(c)__ccSet(x,r,c);return r}
+// كل مقارنات الأصل بعد تغيّر حالته عن ‎prev‎ (اسم الحالة قبل التغيير)
+function __ccAsset(x,prev){if(__ccName(x.cond)===prev)return;const c=__ccCol(x);if(!c)return;let n=0;
+  ((x.val||{}).comps||[]).forEach(r=>{if(__ccSet(x,r,c))n++});if(n&&$("mcBox").innerHTML)renderMC(true)}
 function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChosen(d());if(box.hidden)return;
   const x=d(),rows=compsOf(x),sub=x.val.subj||(x.val.subj={});rows.forEach(r=>{if(!r.id)r.id=uid()});CF=colsOf(x);const TY=typeOf(x);
   const sig=[cur,TY.id,TY.name,CF.map(f=>f.nok?"n":"k").join(""),CF.map(f=>f.id+(f.kind==="cond"?"":String(x.specs[f.id]||""))).join(";"),x.cond,rows.map(r=>r.id).join(","),CF.map(f=>f.id).join(","),x.val.adoptId||""].join("|");
@@ -431,7 +443,7 @@ function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChos
    :`<tr><td colspan="${N}" class="empty">${__L("لا توجد مقارنات لهذا الأصل بعد. أضف أول مقارن.")}</td></tr>`);
   box.innerHTML=`<div class="mc-h"><h3>${__L("جدول المقارنات والتسويات")}</h3><span class="mc-type">${__L("الفئة:")} <b>${esc(TY.name)}</b></span><div class="zgrp" role="group" aria-label="${__L("حجم جدول المقارنات")}"><button type="button" id="mcZo" title="${__L("تصغير الجدول")}" aria-label="${__L("تصغير الجدول")}" ${MCZ<=.4?"disabled":""}>−</button><span id="mcZv" title="${__L("انقر للرجوع إلى 100%")}" style="cursor:pointer">${Math.round(MCZ*100)}%</span><button type="button" id="mcZi" title="${__L("تكبير الجدول")}" aria-label="${__L("تكبير الجدول")}" ${MCZ>=1.4?"disabled":""}>+</button></div><button type="button" class="mini fitall${FITS.mc?" on":""}" id="mcZFit" title="${__L("عرض هذا الجدول كاملًا · يبقى مفعّلًا ويتكيّف تلقائيًا مع طي اللوحات · اضغط مرة أخرى للإلغاء")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>${__L("عرض كامل")}</button><span class="sp-opt mc-opt"><button type="button" class="mini" id="mcOptBtn" aria-haspopup="true" aria-expanded="${mcPopOpen}" title="${__L("أعمدة المقارنات")}" aria-label="${__L("أعمدة المقارنات")}">${__L("⚙ الأعمدة")}</button><div class="sp-pop mc-pop" id="mcPop"${mcPopOpen?"":" hidden"}><fieldset><legend>${__L("أعمدة السعر (أساسية)")}</legend><label class="spc"><input type="checkbox" data-mco="hp" ${MCO.hp?"":"checked"}><span>${__L("السعر المطلوب")}</span></label><label class="spc"><input type="checkbox" data-mco="hb" ${MCO.hb?"":"checked"}><span>${__L("السوم")}</span></label></fieldset><fieldset><legend>${__L("أعمدة خارج بيانات الأصل")}</legend><label class="spc"><input type="checkbox" data-mco="hd" ${MCO.hd?"":"checked"}><span>${__L("الوصف")}</span></label><label class="spc"><input type="checkbox" data-mco="hs" ${MCO.hs?"":"checked"}><span>${__L("المصدر")}</span></label><label class="spc"><input type="checkbox" data-mco="hu" ${MCO.hu?"":"checked"}><span>${__L("رابط المصدر")}</span></label></fieldset><fieldset><legend>${__L("أعمدة بيانات الأصل في المقارنات")}</legend>${typeOf(x).cols.filter(c=>!c.hidden&&c.kind!=="qty").map(c=>`<label class="spc"><input type="checkbox" data-mch="${esc(c.id)}" ${c.mch?"":"checked"}><span>${esc(c.label)}</span></label>`).join("")}</fieldset><p class="exp-n">${__L("إلغاء التحديد يخفي العمود من المقارنات فقط ويبقى في بيانات الأصل.")}</p></div></span><button type="button" class="mini" id="mcFit" title="${__L("ضبط عرض الأعمدة على محتواها · نقرتان على حد العمود لإرجاعه")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3M4 5v14M20 5v14"/></svg>${__L("احتواء")}</button><small>${__L("المعامل نسبة مئوية (+ أو −) تُطبَّق على سعر المقارن · الأعمدة مطابقة للبيانات الفنية للأصل")}</small></div>
    <div class="mc-wrap"><table class="mct"><thead><tr><th data-mk="n">${hlIn("mc:n","#")}</th><th data-mk="adopt" style="min-width:52px" title="${__L("المقارن المعتمد لرأي القيمة")}">${hlIn("mc:adopt",__L("معتمد"))}</th>${MCO.hd?"":`<th data-mk="desc" style="min-width:150px">${hlIn("mc:desc",__L("الوصف"))}</th>`}${MCO.hp?"":`<th data-mk="price" style="min-width:110px" title="${__L("السعر المعروض من البائع")}">${hlIn("mc:price",__L("السعر المطلوب"))}</th>`}${MCO.hb?"":`<th data-mk="bid" style="min-width:110px" title="${__L("آخر سوم (عرض شراء). إذا وُجد يُعتمد تلقائيًا")}">${hlIn("mc:bid",__L("السوم"))}</th>`}${fh}<th data-mk="sum" style="min-width:86px">${hlIn("mc:sum",__L("مجموع المعاملات"))}</th><th data-mk="after" style="min-width:112px">${hlIn("mc:after",__L("القيمة بعد التسويات"))}</th>${MCO.hs?"":`<th data-mk="src" style="min-width:110px">${hlIn("mc:src",__L("المصدر"))}</th>`}${MCO.hu?"":`<th data-mk="url" style="min-width:160px">${hlIn("mc:url",__L("رابط المصدر"))}</th>`}</tr></thead><tbody>${body}</tbody><tfoot id="mcFoot"></tfoot></table></div><datalist id="condList">${CONDS.map(c=>`<option value="${esc(c[0])}"></option>`).join("")}</datalist><div class="hbar" id="mcHBar" hidden><i></i></div>
-   <div class="mc-f"><button type="button" class="mini" id="mcAddR">${__L("+ مقارن")}</button>${rows.length?__L('<button type="button" class="mini mc-clr" id="mcClr">حذف كل المقارنات</button>'):""}<button type="button" class="mini" id="mcAddF" title="${__L("عمود يظهر في جدول المقارنات فقط")}">${__L("+ عمود")}</button><button type="button" class="mini ai" id="mcUse">${__L("استخدام كقيمة سوقية")}</button></div>`;
+   <div class="mc-f"><button type="button" class="mini" id="mcAddR">${__L("+ مقارن")}</button>${rows.length?__L('<button type="button" class="mini mc-clr" id="mcClr">حذف كل المقارنات</button>'):""}<button type="button" class="mini" id="mcAddF" title="${__L("عمود يظهر في جدول المقارنات فقط")}">${__L("+ عمود")}</button></div>`;
   box.style.setProperty("--mz",MCZ);
   requestAnimationFrame(()=>hbar(box.querySelector(".mc-wrap"),$("mcHBar")));
   wireCols(box.querySelector(".mct"),"mc",["n","adp",...(MCO.hd?[]:["desc"]),...(MCO.hp?[]:["price"]),...(MCO.hb?[]:["bid"]),...CF.flatMap(f=>f.nok?[f.id+":v"]:[f.id+":v",f.id+":k"]),"sum","adj",...(MCO.hs?[]:["src"]),...(MCO.hu?[]:["url"])]);
@@ -459,9 +471,8 @@ function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChos
    if(b.id==="mcOptBtn"){mcPopOpen=!mcPopOpen;$("mcPop").hidden=!mcPopOpen;b.setAttribute("aria-expanded",mcPopOpen);return}
    if(b.id==="mcClr"){arm(b,()=>{rows.splice(0,rows.length);x.val.adoptId=null;renderMC(true);touch();toast(__L("تم حذف كل المقارنات"))});return}
    if(b.id==="mcFit"){fitCols(box.querySelector(".mct"),"mc");return}
-   if(b.id==="mcAddR"){rows.push({id:uid(),desc:"",price:"",bid:"",f:compSeed(x),src:"",url:""});renderMC(true);touch();const tr=box.querySelectorAll("tbody tr");const lt=tr[tr.length-1];const f=lt&&lt.querySelector("input[data-t]");if(f)f.focus();return}
+   if(b.id==="mcAddR"){rows.push(__ccComp(x,{id:uid(),desc:"",price:"",bid:"",f:compSeed(x),src:"",url:""}));renderMC(true);touch();const tr=box.querySelectorAll("tbody tr");const lt=tr[tr.length-1];const f=lt&&lt.querySelector("input[data-t]");if(f)f.focus();return}
    if(b.id==="mcAddF"){const f={id:uid(),label:__L("عمود ")+(CF.length+1),kl:null,base:false,hidden:false,cmp:true,nok:true,mco:true};typeOf(x).cols.push(f);renderMC(true);persist();$("specs").dataset.sig="";renderSpecTable(x);const h=box.querySelector(`[data-h="${f.id}"][data-hk="label"]`);if(h){h.focus();h.select()}return}
-   if(b.id==="mcUse"){const av=cavg(x);if(av==null)return;x.val.price=String(r2(av));touch();renderVal();toast(__L("تم وضع متوسط المقارنات كقيمة سوقية للوحدة"));return}
    if(b.dataset.mv!==undefined){const j=+b.dataset.mv,k=j+(+b.dataset.d);if(k<0||k>=CF.length)return;const tc=typeOf(x).cols,ia=tc.indexOf(CF[j]),ib=tc.indexOf(CF[k]);[tc[ia],tc[ib]]=[tc[ib],tc[ia]];renderMC(true);persist();$("specs").dataset.sig="";renderSpecTable(x);const nb=box.querySelector(`[data-mv="${k}"][data-d="${b.dataset.d}"]`);if(nb&&!nb.disabled)nb.focus();return}
    if(b.dataset.delf!==undefined){arm(b,()=>{const f=CF[+b.dataset.delf],T=typeOf(x);if(!f)return;const ix=T.cols.indexOf(f);if(ix>=0)(T.trash||(T.trash=[])).push(T.cols.splice(ix,1)[0]);persist();$("specs").dataset.sig="";renderData();renderMC(true);toast(__L("حُذف ")+f.label+__L(". يمكن استرجاعه من «محذوفة» تحت البيانات الفنية"))});return}
    if(b.dataset.rmf!==undefined){const f=CF[+b.dataset.rmf];if(f){f.mch=true;persist();renderMC(true);renderSpBar(x);toast(__L("أُخفي ")+f.label+__L(" من المقارنات فقط، وبقي في بيانات الأصل"))}return}
@@ -791,7 +802,7 @@ async function exportXlsx(mode,label){const sheets=exportRows(mode),blob=buildXl
   const tsv=sheets[0].rows.map(r=>r.map(c=>{const v=c&&typeof c==="object"?c.v:c;return v==null?"":String(typeof v==="number"?Math.round(v*100)/100:v).replace(/[\t\r\n]+/g," ")}).join("\t")).join("\n");
   try{await navigator.clipboard.writeText(tsv);toast(__L("نُسخ الجدول. افتح إكسل واضغط لصق (Ctrl+V)"))}catch(e){}
   const u=URL.createObjectURL(blob),l=document.createElement("a");l.href=u;l.download=fn;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);return true}
-$("conds").onclick=e=>{if(e.target.id==="condAdd"){renderConds("new");return}const b=e.target.closest(".cond");if(!b||e.detail>1)return;const x=d(),v=+b.dataset.c;x.cond=x.cond===v?null:v;touch()};
+$("conds").onclick=e=>{if(e.target.id==="condAdd"){renderConds("new");return}const b=e.target.closest(".cond");if(!b||e.detail>1)return;const x=d(),v=+b.dataset.c,__p=__ccName(x.cond);x.cond=x.cond===v?null:v;__ccAsset(x,__p);touch()};
 $("qInc").onclick=()=>{const x=d();x.qty=__avQty((x.qty??0)+1);touch()};
 $("qDec").onclick=()=>{const x=d();x.qty=__avQty(x.qty-1);touch()};
 $("qty").onchange=e=>{d().qty=__avQty(e.target.value);touch()};
@@ -1010,7 +1021,7 @@ function renderSpOpts(){const T=typeOf(d());SR.querySelectorAll(".sp-seg [data-h
 function addTypeCol(col){const T=typeOf(d());T.cols.push(col);persist();$("specs").dataset.sig="";renderData();renderMC(true);return col}
 const zSet=z=>{SPT.z=Math.round(Math.max(.4,Math.min(1.4,z))*100)/100;sptKeep();renderSpecTable(d())};
 // Condition + quantity inside the technical data table
-function setCondByName(v){const x=d();v=String(v||"").trim();if(!v){x.cond=null;touch();return}let i=CONDS.findIndex(c=>c[0]===v);if(i<0){CONDS.push([v,"--c8"]);i=CONDS.length-1;renderConds();toast(__L("أُضيفت الحالة «")+v+__L("» للقائمة"))}x.cond=i;touch()}
+function setCondByName(v){const x=d(),__p=__ccName(x.cond);v=String(v||"").trim();if(!v){x.cond=null;touch();return}let i=CONDS.findIndex(c=>c[0]===v);if(i<0){CONDS.push([v,"--c8"]);i=CONDS.length-1;renderConds();toast(__L("أُضيفت الحالة «")+v+__L("» للقائمة"))}x.cond=i;__ccAsset(x,__p);touch()}
 $("specs").addEventListener("change",e=>{if(e.target.id==="spCondIn"){e.stopImmediatePropagation();setCondByName(e.target.value)}else if(e.target.id==="spQty"){e.stopImmediatePropagation();d().qty=__avQty(e.target.value);touch()}},true);
 $("specs").addEventListener("input",e=>{if(e.target.id==="spCondIn"||e.target.id==="spQty")e.stopImmediatePropagation()},true);
 $("specs").addEventListener("keydown",e=>{if(e.target.id==="spCondIn"&&e.key==="Enter"){e.preventDefault();e.target.blur()}if(e.target.id==="spQty"&&e.key==="Enter"){e.preventDefault();e.target.blur()}});
@@ -1021,7 +1032,7 @@ const ccRow=()=>condCtx.kind==="comp"?compsOf(d())[condCtx.r]:null;
 const condSel=()=>{if(condCtx.kind==="comp"){const r=ccRow();const v=r&&((r.f||{}).cond||{}).v;return v?CONDS.findIndex(c=>c[0]===v):-1}return d().cond};
 function openCondPop(btn,ctx){const p=$("condPop");if(!p.hidden&&p._btn===btn){p.hidden=true;return}condCtx=ctx;p._btn=btn;condEditI=null;p.hidden=false;renderCondPop();
   const r=btn.getBoundingClientRect();p.style.left=(RTL?Math.max(8,r.right-p.offsetWidth):Math.max(8,Math.min(innerWidth-p.offsetWidth-8,r.left)))+"px";p.style.top=Math.max(8,Math.min(innerHeight-p.offsetHeight-8,r.bottom+4))+"px";p.scrollTop=0}
-function condPick(k){const name=k>=0&&CONDS[k]?CONDS[k][0]:"";if(condCtx.kind==="comp"){const r=ccRow();if(r){const f=r.f||(r.f={});(f.cond||(f.cond={})).v=name}renderMC(true);touch()}else{d().cond=k<0?null:k;touch()}}
+function condPick(k){const name=k>=0&&CONDS[k]?CONDS[k][0]:"";if(condCtx.kind==="comp"){const r=ccRow();if(r){const f=r.f||(r.f={}),__p=String((f.cond||{}).v||"");(f.cond||(f.cond={})).v=name;if(name!==__p)__ccComp(d(),r)}renderMC(true);touch()}else{const x=d(),__p=__ccName(x.cond);x.cond=k<0?null:k;__ccAsset(x,__p);touch()}}
 const allData=()=>A.flatMap(a=>[a.saved,a.draft].filter(Boolean));
 const compCondRename=(o,n)=>allData().forEach(x=>((x.val||{}).comps||[]).forEach(r=>{const c=(r.f||{}).cond;if(c&&c.v===o)c.v=n}));
 
@@ -1061,7 +1072,7 @@ function pcFitAll(){SR.querySelectorAll("#mcBox .pcw input").forEach(pcFit)}
 on(SR,"input",e=>{if(e.target.matches&&e.target.matches("#mcBox .pcw input"))pcFit(e.target)},true);
 {const _r=renderMC,_f=mcFill;renderMC=function(){setTimeout(kcFitAll,0);const bx=$("mcBox"),w0=bx.querySelector(".mc-wrap"),sl=w0?w0.scrollLeft:0,sn=scrSnap(bx),fo=focSnap(bx);const o=_r.apply(this,arguments);const w1=bx.querySelector(".mc-wrap");if(w1&&w1!==w0){w1.scrollLeft=sl;requestAnimationFrame(()=>{w1.scrollLeft=sl;if(typeof hbar==="function")hbar(w1,$("mcHBar"))})}scrBack(sn);if(w1!==w0)focBack(bx,fo);pcFitAll();try{mcAvg();fitMark();refitSoon("mc")}catch(e){}return o};mcFill=function(){const o=_f.apply(this,arguments);pcFitAll();return o}}
 function mcAvg(){const ft=$("mcFoot");if(!ft)return;const x=d(),rows=compsOf(x),tb=ft.closest("table"),box=$("mcBox");
-  const P=rows.map(r=>num(r.price)).filter(v=>v!=null&&v>0),B=rows.map(r=>num(r.bid)).filter(v=>v!=null&&v>0),AL=P.concat(B);
+  const P=rows.map(r=>num(r.price)).filter(v=>v!=null&&v>0),B=rows.map(r=>num(r.bid)).filter(v=>v!=null&&v>0);
   const el=rows.map((r,i)=>({i,s:csum(r),a:cadj(r)})).filter(o=>o.a!=null),S=el.map(o=>o.s),V=el.map(o=>o.a);
   // nearest-to-zero adjustment rows
   box.querySelectorAll("tbody tr.near0").forEach(t=>t.classList.remove("near0"));
@@ -1076,7 +1087,7 @@ function mcAvg(){const ft=$("mcFoot");if(!ft)return;const x=d(),rows=compsOf(x),
     return h+"</tr>"};
   const m1={};if(iP>=0)m1[iP]={cs:1,h:cv(P)};if(iB>=0)m1[iB]={cs:1,h:cv(B)};if(iS>=0)m1[iS]={cs:1,h:cv(S,1)};if(iV>=0)m1[iV]={cs:1,h:cv(V)};
   let h=row(__L("المتوسط"),m1);
-  if(iP>=0&&iB>=0){const a=Math.min(iP,iB);h+=row(__L("متوسط السعر والسوم معًا"),{[a]:{cs:2,h:cv(AL)}},"all")}
+  /* comp_footer_patch: بلا «متوسط السعر والسوم معًا» ولا «استخدام كقيمة سوقية» */
   ft.innerHTML=h}
 {const _c=mcCalc;mcCalc=function(){const o=_c.apply(this,arguments);try{mcAvg()}catch(e){}return o}}
 function mcZSet(z){const box=$("mcBox");MCZ=Math.round(Math.max(.4,Math.min(1.4,z))*100)/100;try{localStorage.setItem("assetReview.mcZ",MCZ)}catch(err){}box.style.setProperty("--mz",MCZ);
@@ -1464,7 +1475,7 @@ on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;
   if((e.ctrlKey||e.metaKey)&&(e.key==="s"||e.key==="S"||e.code==="KeyS")){e.preventDefault();const ae=SR.activeElement;if(ae&&ae.blur)ae.blur();save();return}
   if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();const ae=SR.activeElement;if(ae&&ae.blur)ae.blur();$("saveNext").click();return}
   const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();if(tag==="input"||tag==="textarea")return;
-  if(/^[1-9]$/.test(e.key)&&+e.key<=CONDS.length){const x=d();x.cond=+e.key-1;touch()}
+  if(/^[1-9]$/.test(e.key)&&+e.key<=CONDS.length){const x=d(),__p=__ccName(x.cond);x.cond=+e.key-1;__ccAsset(x,__p);touch()}
   else if(view==="review"&&__fwd(e.key))step(1);
   else if(view==="review"&&__back(e.key))step(-1);
 });

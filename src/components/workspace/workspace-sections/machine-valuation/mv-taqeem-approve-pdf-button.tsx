@@ -16,13 +16,10 @@ export type MvExportedReportPdf = { blob: Blob; name: string; capturedAt: number
 export function MvTaqeemApprovePdfButton({
   projectId,
   pdf,
-  draft = false,
   className,
 }: {
   projectId: string;
   pdf: MvExportedReportPdf;
-  /** التقرير في وضع المسودة: يرفضه السيرفر أيضًا. */
-  draft?: boolean;
   className?: string;
 }) {
   const { t } = useMvI18n();
@@ -52,8 +49,7 @@ export function MvTaqeemApprovePdfButton({
       size="sm"
       variant="outline"
       className={className}
-      disabled={busy || done || draft}
-      title={draft ? t("taqeem.pdf.draftBlocked") : undefined}
+      disabled={busy || done}
       onClick={() => void approve()}
     >
       {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <BadgeCheck className="h-3.5 w-3.5" aria-hidden />}
