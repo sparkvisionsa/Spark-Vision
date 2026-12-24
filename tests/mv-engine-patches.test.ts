@@ -27,7 +27,8 @@ test("engine and markup patch scripts: applied again change nothing, twice equal
     assert.equal(r.same.length + r.refuses.length, r.modules.length);
   }
   // ترقيعات المراحل الأخيرة تعيد الملف كما هو (يمكن تشغيلها مباشرة على المحرك المولَّد)
-  for (const name of ["localized_number_patch", "cost_warn_patch", "final_value_patch", "export_incomplete_patch", "comp_footer_patch", "comp_cond_patch"]) {
+  for (const name of ["localized_number_patch", "cost_warn_patch", "final_value_patch", "export_incomplete_patch", "comp_footer_patch", "comp_cond_patch",
+    "method_view_patch", "comp_auto_patch", "comp_sync_patch"]) {
     assert.ok(result.engine.same.includes(name), `${name} is idempotent`);
   }
 });

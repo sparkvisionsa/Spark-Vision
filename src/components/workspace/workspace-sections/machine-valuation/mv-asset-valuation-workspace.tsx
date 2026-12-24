@@ -5,6 +5,7 @@ import { Boxes } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuthTracking } from "@/components/auth-tracking-provider";
+import { useProductPermissions } from "@/hooks/use-product-permissions";
 import { MvProjectReportHeader, mvSimpleReportStepHref } from "./mv-simple-report-navigation";
 import { MvWorkflowPageFrame } from "./mv-workflow-page-frame";
 import { MvEmptyState, MvErrorState, MvPageLoading } from "./mv-ui";
@@ -37,6 +38,7 @@ import { normalizeValuationSettings } from "./asset-valuation/asset-valuation-de
 import { parseLocalizedNumber, parseStrictLocalizedNumber } from "@/lib/normalize-arabic-search";
 import { assetFinalValue } from "./mv-asset-final-value";
 import { assetConditionAdjustment } from "./mv-asset-condition-adjustment";
+import { planCompSync } from "./mv-asset-comp-sync";
 import { ASSET_CONDITION_AR, dedupeAssetConditionList, matchAssetConditionOption } from "./mv-asset-condition";
 import {
   avMarkup,
@@ -279,6 +281,10 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
   userRef.current = user;
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+  // تعديل بيانات الأصول (حفظ التقييم): بدونه لا تُنشأ المقارنات التلقائية في جدول المقارنات
+  const { can: canPermission } = useProductPermissions("machine-valuation");
+  const canEditRef = useRef(false);
+  canEditRef.current = canPermission("asset_data.edit");
   dataRef.current = data;
   /** «صورة للتقرير»: مصدر بيانات الأصول من الصفحة المركّبة حاليًا. */
   const reportSourceRef = useRef<AssetReportSource | null>(null);
@@ -487,6 +493,10 @@ export default function MvAssetValuationWorkspace({ projectId }: { projectId: st
       assetFinalValue,
       // نسبة الحالة في جدول المقارنات = (درجة المقارن − درجة الأصل) × 10
       conditionAdjustment: assetConditionAdjustment,
+      // تعديل بيانات الأصل يحدّث خانات المقارنات التي ما زالت بقيمه السابقة
+      compSyncPlan: planCompSync,
+      // صفحة للعرض فقط: لا مقارنات تلقائية
+      canEdit: () => canEditRef.current,
       // اسم ملف «تصدير إكسل» = اسم الخيار + اسم المشروع
       projectName: data.project?.name?.trim() ?? "",
       // سنة التقييم الفارغة في أسلوب التكلفة = سنة تاريخ التقييم (كما في حزمة «قيمة» والقيمة النهائية على الخادم)

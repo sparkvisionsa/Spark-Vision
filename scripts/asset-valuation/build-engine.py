@@ -568,6 +568,18 @@ s = _comp_footer_engine(s)
 from comp_cond_patch import patch_engine as _comp_cond_engine
 s = _comp_cond_engine(s)
 
+# التبويبان للعرض فقط، والاعتماد بزر «اعتماد هذا الأسلوب» بجوارهما (method_view_patch.py)
+from method_view_patch import patch_engine as _method_view_engine
+s = _method_view_engine(s)
+
+# ثلاثة مقارنات تلقائية ببيانات الأصل لا تُحفظ حتى أول تعديل فيها (comp_auto_patch.py)
+from comp_auto_patch import patch_engine as _comp_auto_engine
+s = _comp_auto_engine(s)
+
+# تعديل بيانات الأصل يحدّث المقارنات التي ما زالت بقيمه السابقة، مع شريط «تراجع» (comp_sync_patch.py)
+from comp_sync_patch import patch_engine as _comp_sync_engine
+s = _comp_sync_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')

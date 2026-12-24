@@ -64,7 +64,7 @@ function fromHost(o){const b=o.valuation&&o.valuation.x&&typeof o.valuation.x===
   return x}
 function toHost(x,a){const sp=x.specs||{},c=x.cond!=null&&CONDS[x.cond]?CONDS[x.cond][0]:null,t=v=>{v=String(v??"").trim();return v||null};
   const ct=Object.assign({},x.clipTexts||{});(x.clips||[]).forEach(q=>{if(q.key)ct[q.key]=q.text||""});
-  const b=structuredClone(x);delete b.clips;delete b.desc;delete b.notes;delete b.cond;b.clipTexts=ct;
+  const b=structuredClone(x);delete b.clips;delete b.desc;delete b.notes;delete b.cond;b.clipTexts=ct;if(b.val&&Array.isArray(b.val.comps))b.val.comps=__acReal(b.val.comps);
   const m=a&&a.media?{main:a.media.main||null,plate:a.media.plate||null,ocr:a.media.ocr||null}:undefined;
   return{writtenDescription:x.desc||"",condition:c,quantity:x.qty??null,notes:x.notes||"",brand:t(sp.maker),model:t(sp.model),manufactureYear:t(sp.year),kilometersDriven:t(sp.odo),valuation:{v:1,x:b,media:m}}}
 function pushSave(a,prev,nx){const P=toHost(prev,a),N=toHost(nx,a),body={};Object.keys(N).forEach(k=>{if(k==="valuation"||JSON.stringify(P[k])!==JSON.stringify(N[k]))body[k]=N[k]});
@@ -102,7 +102,7 @@ function loadDetail(a,force){if(!a||!a.id||(!force&&(a.loaded||a.detailReq)))ret
 /* valuation_merge_patch v3: الحفظ يرسل آخر نسخة معروفة ليحفظ الخادم الفرق فقط، بطابور وعدّاد حفظ لكل أصل */function __avSave(a,body){a.saving=(a.saving||0)+1;const done=()=>{a.saving=Math.max(0,(a.saving||0)-1)};if(!body||!body.valuation){let q;try{q=Promise.resolve(HOST.saveAsset(a.id,body))}catch(e){q=Promise.reject(e)}q.then(done,done);return q}const sent=structuredClone(body.valuation),out=Object.assign({},body,{valuation:sent});const run=()=>{const req=a.vbase?Object.assign({},out,{valuationBase:a.vbase}):out;return HOST.saveAsset(a.id,req).then(r=>{a.vbase=sent;return r})};const p=(a.saveQ||Promise.resolve()).then(run,run);a.saveQ=p.catch(()=>{});p.then(done,done);return p}
 function initHostAsset(a,o){a.id=o.id;a.media=mediaOf(o);a.keys=[];a.photos=null;a.serverSel=new Set();a.loaded=false;a.sel=new Set([...Array(Math.min(o.n|0,o.sel|0)).keys()]);a.saved=fromHost(o);a.vbase=o.valuation&&typeof o.valuation==="object"?structuredClone(o.valuation):null;return a}
 function addHostAsset(o){const a=initHostAsset(mk(o.name,o.n|0,null,-1,null,o.city),o);a.loaded=!(o.n>0);A.push(a);return a}
-/* remote_merge_patch v2: تحديث زميل يُدمج في الصفحة دون هدمها، ولا يُدمج وفيه حفظ لم ينتهِ */function __avApplyRemote(list,folders,changed){if(__dead||!Array.isArray(list)||!list.length)return false;if(A.some(a=>isDirty(a)||a.selT||a.detailReq||(a.saving|0)>0||(a.mediaPending|0)>0))return false;const ch=changed instanceof Set?changed:new Set(changed||[]),curId=A[cur]&&A[cur].id,byId=new Map(A.map(a=>[a.id,a]));let curTouched=false;const fix=x=>{if(!x)return;if(x.specs){const v=String(x.specs.atype||"").trim(),T=atl(typeOf(x));if(v&&!T.includes(v))T.push(v)}if(x.val&&x.val.cScrap===undefined&&String(x.val.res??"").trim()!=="")x.val.cScrap=true;if(!x.specs)return;Object.keys(x.specs).forEach(k=>{if(/^\s*\[[^\]]*\]\s*$/.test(String(x.specs[k]||"")))x.specs[k]=""});if(x.specs.year!=null)x.specs.year=yClean(x.specs.year);if(CST&&x.val&&x.val.method==="cost")cstApply(x)};const next=list.map(o=>{const b=initHostAsset(mk(o.name,o.n|0,null,-1,null,o.city),o);fix(b.saved);const a=byId.get(o.id);if(!a)return b;const mediaNew=ch.has(o.id)||JSON.stringify(b.media)!==JSON.stringify(a.media);if(a.loaded&&!mediaNew){const ct=Object.assign({},b.saved.clipTexts||{});(b.saved.clips||[]).forEach(c=>{if(c.key)ct[c.key]=c.text||""});b.saved.clips=(a.saved.clips||[]).map(c=>c.key?Object.assign({},c,{text:ct[c.key]||""}):Object.assign({},c))}a.vbase=b.vbase;if(a.name===b.name&&a.city===b.city&&!mediaNew&&dirtySig(a.saved)===dirtySig(b.saved))return a;if(a.id===curId)curTouched=true;a.name=b.name;a.city=b.city;a.saved=b.saved;a.draft=null;if(mediaNew||!a.loaded){a.media=b.media;a.keys=b.keys;a.photos=null;a.names=undefined;a.n=b.n;a.serverSel=b.serverSel;a.sel=b.sel;a.loaded=false;a.main=0;a.cap=0;a.plate=-1;a.ocr=null;a.ocrFor=undefined}return a});A.splice(0,A.length,...next);if(Array.isArray(folders))CITIES.splice(0,CITIES.length,...folders);if(!CITIES.length)A.forEach(a=>{if(!CITIES.includes(a.city))CITIES.push(a.city)});if(cityF!=="all"&&!CITIES.includes(cityF))cityF="all";mInferAll();const ni=curId?A.findIndex(a=>a.id===curId):-1;if(ni<0){select(Math.max(0,A.findIndex(inScope)));return true}cur=ni;renderList();if(curTouched){renderPhotos();renderData()}if(!A[cur].loaded)loadDetail(A[cur]);return true}HOST.applyRemote=__avApplyRemote;
+/* remote_merge_patch v2: تحديث زميل يُدمج في الصفحة دون هدمها، ولا يُدمج وفيه حفظ لم ينتهِ */function __avApplyRemote(list,folders,changed){if(__dead||!Array.isArray(list)||!list.length)return false;if(A.some(a=>isDirty(a)||a.selT||a.detailReq||(a.saving|0)>0||(a.mediaPending|0)>0))return false;const ch=changed instanceof Set?changed:new Set(changed||[]),curId=A[cur]&&A[cur].id,byId=new Map(A.map(a=>[a.id,a]));let curTouched=false;const fix=x=>{if(!x)return;if(x.specs){const v=String(x.specs.atype||"").trim(),T=atl(typeOf(x));if(v&&!T.includes(v))T.push(v)}if(x.val&&x.val.cScrap===undefined&&String(x.val.res??"").trim()!=="")x.val.cScrap=true;if(!x.specs)return;Object.keys(x.specs).forEach(k=>{if(/^\s*\[[^\]]*\]\s*$/.test(String(x.specs[k]||"")))x.specs[k]=""});if(x.specs.year!=null)x.specs.year=yClean(x.specs.year);if(CST&&x.val&&x.val.method==="cost")cstApply(x)};const next=list.map(o=>{const b=initHostAsset(mk(o.name,o.n|0,null,-1,null,o.city),o);fix(b.saved);const a=byId.get(o.id);if(!a)return b;const mediaNew=ch.has(o.id)||JSON.stringify(b.media)!==JSON.stringify(a.media);if(a.loaded&&!mediaNew){const ct=Object.assign({},b.saved.clipTexts||{});(b.saved.clips||[]).forEach(c=>{if(c.key)ct[c.key]=c.text||""});b.saved.clips=(a.saved.clips||[]).map(c=>c.key?Object.assign({},c,{text:ct[c.key]||""}):Object.assign({},c))}a.vbase=b.vbase;if(a.name===b.name&&a.city===b.city&&!mediaNew&&dirtySig(a.saved)===dirtySig(b.saved))return a;if(a.id===curId)curTouched=true;a.name=b.name;a.city=b.city;a.saved=b.saved;a.draft=null;if(mediaNew||!a.loaded){a.media=b.media;a.keys=b.keys;a.photos=null;a.names=undefined;a.n=b.n;a.serverSel=b.serverSel;a.sel=b.sel;a.loaded=false;a.main=0;a.cap=0;a.plate=-1;a.ocr=null;a.ocrFor=undefined}return a});A.splice(0,A.length,...next);if(Array.isArray(folders))CITIES.splice(0,CITIES.length,...folders);if(!CITIES.length)A.forEach(a=>{if(!CITIES.includes(a.city))CITIES.push(a.city)});if(cityF!=="all"&&!CITIES.includes(cityF))cityF="all";mInferAll();const ni=curId?A.findIndex(a=>a.id===curId):-1;if(ni<0){select(Math.max(0,A.findIndex(inScope)));return true}cur=ni;renderList();if(curTouched){__csFor=null;__vtShA=null;renderPhotos();renderData()}if(!A[cur].loaded)loadDetail(A[cur]);return true}HOST.applyRemote=__avApplyRemote;
 function restore(){const s=HOST.settings&&HOST.settings.v===1?HOST.settings:null;let L={};try{L=JSON.parse(localStorage.getItem(DK)||"{}")||{}}catch(e){}
   if(s){
   if(s.XH&&typeof s.XH==="object")XCOL.forEach(([k])=>{if(s.XH[k])XH[k]=true});
@@ -138,7 +138,7 @@ function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;b.classList.remove
   b.dataset.armed=1;b.classList.add("armed");toast(__L("اضغط مرة أخرى للتأكيد"));b._t=setTimeout(()=>{delete b.dataset.armed;b.classList.remove("armed")},3000)}
 const d=()=>A[cur].draft||(A[cur].draft=structuredClone(A[cur].saved));
 function score(x){let f=0;if(x.cond!==null)f++;if(x.qty>0)f++;if((x.specs.maker||"").trim())f++;if((x.specs.model||"").trim())f++;return Math.round(f/4*100)}
-const dirtySig=x=>JSON.stringify(x,(k,v)=>(k==="comps"&&Array.isArray(v)&&!v.length)||(k==="subj"&&v&&typeof v==="object"&&!Array.isArray(v)&&!Object.keys(v).length)?undefined:v);
+const dirtySig=x=>JSON.stringify(x,(k,v)=>k==="compBase"||(k==="comps"&&Array.isArray(v)&&!(v=__acReal(v)).length)||(k==="subj"&&v&&typeof v==="object"&&!Array.isArray(v)&&!Object.keys(v).length)?undefined:v);
 const isDirty=a=>!!a.draft&&dirtySig(a.draft)!==dirtySig(a.saved);
 
 const inScope=a=>cityF==="all"||a.city===cityF;
@@ -244,8 +244,59 @@ function renderConds(edit){
 function renderCondState(){const x=d();SR.querySelectorAll(".cond").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.c===x.cond))}
 renderConds();
 $("conds").addEventListener("dblclick",e=>{const b=e.target.closest(".cond");if(b)renderConds(+b.dataset.c)});
+/* comp_sync_patch: تحديث المقارنات من بيانات الأصل */
+// الخانات المشتركة = ما ينسخه «+ مقارن» (compSeed)، وقيم الأصل فيها (الحالة بالاسم)
+function __csCols(x){return colsOf(x).filter(c=>!(c.mco||c.kind==="atype"))}
+function __csCur(x){const o={};__csCols(x).forEach(c=>{o[c.id]=c.kind==="cond"?__ccName(x.cond):String((x.specs||{})[c.id]??"").trim()});return o}
+// آخر تحديث لكل أصل للتراجع (في الذاكرة فقط)، والأصل الذي طُبّقت له القاعدة عند تحميله
+const __csLast=new Map();let __csFor=null;
+function __csKey(a){return a.id||a}
+// نسب الحالة التي أعاد ‎__ccAsset‎ حسابها (تغيّر حالة الأصل) قبل ‎__csRun‎ أو داخله، بالنسبة قبل التغيير
+let __csPK=null;
+function __csNoteK(x,r,c,pk){if(!__csPK||__csPK.x!==x)__csPK={x,l:[]};if(!r.id)r.id=uid();__csPK.l.push({r,f:c.id,pk})}
+function __csTakeK(x){const l=__csPK&&__csPK.x===x?__csPK.l:[];__csPK=null;return l}
+// القاعدة على الأصل؛ تُرجع عدد خانات المقارنات التي تغيّرت (قيمة أو نسبة حالة؛ الحالة ونسبتها خانة واحدة)
+function __csRun(a,x){const K=__csTakeK(x);if(!a||!x||typeof HOST.compSyncPlan!=="function")return 0;if(!x.val)x.val={price:"",count:"",factor:""};
+  const cols=__csCols(x),rows=Array.isArray(x.val.comps)?x.val.comps:[],B=x.val.compBase,base=B&&typeof B==="object"&&!Array.isArray(B)?B:null;
+  let P;try{P=HOST.compSyncPlan(base,__csCur(x),rows.map((r,i)=>({id:String(i),values:Object.fromEntries(cols.map(c=>[c.id,(((r&&r.f)||{})[c.id]||{}).v]))})))}catch(e){return 0}
+  if(!P||!P.base||typeof P.base!=="object")return 0;
+  const cc=cols.find(c=>c.kind==="cond"),M=new Map();
+  // خانة واحدة لكل مقارن وعمود، بقيمتها ونسبتها قبل التغيير
+  const cell=(r,fid,n)=>{const key=r.id+"|"+fid;let e=M.get(key);if(!e){const o=(r.f||{})[fid]||{};e={r,q:{id:r.id,f:fid,pv:o.v,pk:n?n.pk:o.k}};M.set(key,e)}return e};
+  const note=l=>l.forEach(n=>{if(rows.includes(n.r))cell(n.r,n.f,n)});
+  note(K);
+  if(cc&&base&&(P.fields||[]).includes(cc.id)){__ccAsset(x,String(base[cc.id]??"").trim());note(__csTakeK(x))}
+  (P.changes||[]).forEach(ch=>{const r=rows[+ch.row];if(!r)return;if(!r.id)r.id=uid();const f=r.f||(r.f={}),o=f[ch.field]||(f[ch.field]={}),e=cell(r,ch.field);
+    e.q.pv=o.v;e.q.hv=1;e.q.v=ch.to;o.v=ch.to;if(cc&&ch.field===cc.id)__ccComp(x,r)});
+  const R=[];M.forEach(({r,q})=>{const o=(r.f||{})[q.f]||{};q.k=o.k;if(String(q.pk??"")!==String(q.k??""))q.hk=1;if(q.hv||q.hk)R.push(q)});
+  x.val.compBase=P.base;
+  // لقطة أول مرة: في النسخة المحفوظة أيضًا (في الذاكرة) فلا تضيع إن أُسقطت مسودة بلا تغيير عند «حفظ»
+  if(!base&&a.saved&&a.saved!==x){const sv=a.saved.val||(a.saved.val={price:"",count:"",factor:""});if(!sv.compBase||typeof sv.compBase!=="object")sv.compBase=structuredClone(P.base)}
+  if(R.length){__csLast.set(__csKey(a),R);if($("mcBox").innerHTML)renderMC(true)}
+  return R.length}
+// بعد أي تعديل في الصفحة
+function __csTouch(){const a=A[cur];if(a)__csRun(a,d())}
+// إعادة تسمية حالة (✎) أو حذفها: اللقطة تتبعها فلا تُعدّ تغييرًا في حالة الأصل
+function __csRename(x,o,n){const B=x&&x.val&&x.val.compBase;if(!B||typeof B!=="object")return;typeOf(x).cols.forEach(c=>{if(c.kind==="cond"&&B[c.id]===o)B[c.id]=n})}
+// الشريط فوق جدول المقارنات
+function __csBarEl(){let el=$("csBar");if(el)return el;const mb=$("mcBox");if(!mb)return null;
+  const st=document.createElement("style");st.textContent=`.cs-bar{align-items:center;gap:8px;margin:0 0 6px;padding:6px 10px;border:1px solid #f59e0b;border-radius:8px;background:#fef3c7;color:#92400e;font-size:11.5px;font-weight:600}.cs-bar:not([hidden]){display:flex}.cs-bar span{flex:1}.cs-bar button{font:inherit;font-size:11px;font-weight:700;cursor:pointer;border-radius:6px;padding:2px 10px;border:1px solid #f59e0b;background:#fff;color:#92400e}.cs-bar button:hover{background:#fde68a}.cs-bar .cs-x{padding:0 7px;border-color:transparent;background:transparent;font-size:14px;line-height:1}.cs-bar button:focus-visible{outline:2px solid #1d4ed8;outline-offset:1px}`;SR.appendChild(st);
+  el=document.createElement("div");el.id="csBar";el.className="cs-bar";el.setAttribute("role","status");el.hidden=true;
+  el.innerHTML=`<span></span><button type="button" class="cs-u">${__L("تراجع")}</button><button type="button" class="cs-x" title="${__L("إغلاق")}" aria-label="${__L("إغلاق")}">×</button>`;
+  mb.before(el);el.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;e.stopPropagation();
+    if(b.classList.contains("cs-u"))__csUndo();else{const a=A[cur];if(a)__csLast.delete(__csKey(a));__csBarSync()}});return el}
+function __csBarSync(){const el=__csBarEl();if(!el)return;const a=A[cur],R=a&&__csLast.get(__csKey(a)),on=!!R&&vTab==="market";el.hidden=!on;
+  if(on)el.firstElementChild.textContent=__L("تم تحديث بيانات المقارنات حسب تعديل بيانات الأصل")+" ("+R.length+" "+__L("خانة")+")."}
+// «تراجع»: الخانات (القيمة و/أو نسبة الحالة) التي غيّرها آخر تحديث، إن بقيت كما وضعها (اللقطة لا تُعاد)
+function __csUndo(){const a=A[cur];if(!a)return;const R=__csLast.get(__csKey(a));__csLast.delete(__csKey(a));if(!R){__csBarSync();return}
+  const x=d(),rows=(x.val&&x.val.comps)||[];
+  R.forEach(q=>{const r=rows.find(z=>z&&z.id===q.id),o=r&&r.f&&r.f[q.f];if(!o||(q.hv&&String(o.v??"").trim()!==q.v))return;
+    if(q.hv){if(q.pv===undefined)delete o.v;else o.v=q.pv}
+    if(q.hk&&String(o.k??"")===String(q.k??"")){if(q.pk===undefined)delete o.k;else o.k=q.pk}
+    if(!Object.keys(o).length)delete r.f[q.f]});
+  renderMC(true);touch()}
 function renderData(){
-  const a=A[cur],x=d();if(!$("pVal").hidden)renderVal();
+  const a=A[cur],x=d();if(__csFor!==__csKey(a)){__csFor=__csKey(a);if(__csRun(a,x))renderList()}if(!$("pVal").hidden)renderVal();
   if(SR.activeElement!==$("dName"))$("dName").value=x.desc||"";
   const p=score(x);
   $("dMeter").textContent=`${__L("اكتمال البيانات")} ${p}%`;$("dBar").style.width=p+"%";
@@ -262,7 +313,7 @@ function renderData(){
   BODY.classList.toggle("is-dirty",isDirty(a));$("footNote").innerHTML=isDirty(a)?__L('<span class="dirty">تغييرات غير محفوظة</span> · <kbd>Ctrl</kbd>+<kbd>S</kbd> حفظ'):__L('كل التغييرات محفوظة · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> للحفظ والتالي');
   persist();
 }
-function touch(){cstSync();renderData();renderList()}
+function touch(){__csTouch();cstSync();renderData();renderList()}
 // Valuation tab
 /* localized_number_patch: الأرقام العربية والفارسية و«٫» + الكمية حتى 3 منازل عشرية */const num=v=>{if(typeof HOST.parseNumber==="function")return HOST.parseNumber(v);const n=parseFloat(String(v??"").replace(/[,٬\s]/g,"").replace(/[٠-٩]/g,d=>__L("٠١٢٣٤٥٦٧٨٩").indexOf(d)));return isFinite(n)?n:null};
 function __avQty(v){const n=num(v);return n==null?0:Math.max(0,Math.round(n*1000)/1000)}
@@ -286,13 +337,49 @@ function valOf(x){return methodOf(x)==="cost"?costOf(x):mktOf(x)}
 /* final_value_patch: القيمة النهائية للأصل من HOST.assetFinalValue */function __avFinal(x){if(!x||!mChosen(x))return null;const o=opinionFor(x,methodOf(x));if(o==null)return null;const rn=(x.val||{}).rnd!==false,q=num(x.qty)??1;if(typeof HOST.assetFinalValue==="function"){const r=HOST.assetFinalValue({opinion:o,quantity:q,removeDecimals:rn});return r?r.total:null}const u=rn?Math.trunc(o+1e-9):Math.round(o*100)/100;return Math.round(u*q*100)/100}
 function __avComplete(x){return !!(x&&x.val&&x.val.done)&&__avFinal(x)!=null}
 let vTab="market";try{vTab=localStorage.getItem("assetReview.vTab")==="cost"?"cost":"market"}catch(e){}
+/* method_view_patch: التبويبان للعرض فقط، والاعتماد بزر «اعتماد هذا الأسلوب» */
+// الأصل الذي ضُبط له التبويب آخر مرة، وآخر (أصل، تبويب) ظهر
+let __vtFor=null,__vtShA=null,__vtShT=null;
+const __CVK=["cScrap","cFunc","cEcon","cDis"];
+// تبويب للعرض فقط
+function __vtShow(m){if(m!=="market"&&m!=="cost")return;vTab=m;try{localStorage.setItem("assetReview.vTab",m)}catch(e){}renderVal()}
+// ظهور تبويب لأصل (انتقال إلى أصل أو إلى تبويب): ما يحتاجه العرض
+function __vtShown(a,x){const k=a.id||a;if(__vtShA===k&&__vtShT===vTab)return;__vtShA=k;__vtShT=vTab;__vtOnShow(a,x)}
+function __vtOnShow(a,x){__acSkip=false;if(vTab==="cost")__cstPrep(a,x)}
+// أعمدة التكلفة الموحّدة لعرض تبويب التكلفة، في المسودة والمحفوظ معًا (لا «غير محفوظ»)؛ تعديل لم يُحفظ يبقى
+function __cstPrep(a,x){if(!CST||!a||!x||!x.val||x.val.method==="cost")return;const s=a.saved&&a.saved.val;
+  __CVK.forEach(k=>{if(!!x.val[k]===!!CST[k])return;if(s&&!!s[k]!==!!x.val[k])return;x.val[k]=CST[k];if(s)s[k]=CST[k]})}
+// زر «اعتماد هذا الأسلوب» بعد التبويبين وشارة «حدد الأسلوب»
+function __vaBtn(){let b=$("vAdopt");if(b)return b;const vt=SR.querySelector(".vtabs");if(!vt)return null;
+  const st=document.createElement("style");st.textContent=`#vAdopt{height:28.9px;padding:0 9px;margin-inline-start:6px;border-radius:7.65px;font:inherit;font-size:11.05px;font-weight:700;white-space:nowrap;cursor:pointer;border:1.5px solid #f59e0b;background:#fef3c7;color:#92400e}#vAdopt:hover{background:#fde68a}#vAdopt.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);cursor:default}#vAdopt:focus-visible{outline:2px solid #1d4ed8;outline-offset:1px}#vAdopt.flash{animation:arvpk .9s ease 2}`;SR.appendChild(st);
+  b=document.createElement("button");b.type="button";b.id="vAdopt";(SR.querySelector(".ux-mpick")||vt).after(b);
+  b.addEventListener("click",e=>{e.stopPropagation();__vtAdopt()});return b}
+function __vaSync(x){const b=__vaBtn();if(!b)return;const on=!!(x&&x.val&&x.val.method===vTab);b.classList.toggle("on",on);
+  b.setAttribute("aria-pressed",on);b.textContent=on?__L("✓ الأسلوب المعتمد"):__L("اعتماد هذا الأسلوب")}
+// اعتماد الأسلوب الظاهر (ما كان يفعله ‎setMethod‎)، ولا إلغاء للاعتماد
+function __vtAdopt(){const a=A[cur];if(!a)return;const x=d();if(!x.val)x.val={price:"",count:"",factor:""};
+  const m=vTab==="cost"?"cost":"market";if(x.val.method===m)return;
+  x.val.method=m;if(m==="cost"){if(CST)cstApply(x);else{CST=cstOf(x.val);persist()}}
+  let t=m==="cost"?__L("اعتُمد أسلوب التكلفة لتقييم هذا الأصل"):__L("اعتُمد أسلوب السوق لتقييم هذا الأصل");
+  if(x.val.done&&__avFinal(x)==null){x.val.done=false;
+    t=m==="cost"?__L("أُرجع التقييم «غير مكتمل» لأن أسلوب التكلفة ليس له قيمة بعد."):__L("أُرجع التقييم «غير مكتمل» لأن أسلوب السوق ليس له قيمة بعد.")}
+  touch();renderVal();toast(t)}
 const r2=n=>Math.round(n*100)/100;
-function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",factor:""};if(mChosen(x))vTab=x.val.method;
+/* comp_auto_patch: ثلاثة مقارنات تلقائية ببيانات الأصل */
+// صفوف ‎__auto‎ لا تُحفظ ولا تُعدّ تغييرًا ولا تُصدَّر حتى أول تعديل في أي منها
+function __acReal(v){return Array.isArray(v)&&v.some(r=>r&&r.__auto)?v.filter(r=>!(r&&r.__auto)):v}
+let __acSkip=false;
+function __acCan(){try{return typeof HOST.canEdit!=="function"||HOST.canEdit()!==false}catch(e){return false}}
+function __acMake(a,x){if(!a||!x||__acSkip||vTab!=="market"||!__acCan())return false;const rows=compsOf(x);if(rows.length)return false;
+  for(let i=0;i<3;i++)rows.push(__ccComp(x,{id:uid(),desc:"",price:"",bid:"",f:compSeed(x),src:"",url:"",__auto:1}));return true}
+// أول تعديل في مقارن تلقائي: الثلاثة مقارنات عادية
+function __acKeep(x){((x&&x.val&&x.val.comps)||[]).forEach(r=>{if(r&&r.__auto)delete r.__auto})}
+function renderVal(){const a=A[cur],x=d();if(!x.val)x.val={price:"",count:"",factor:""};{const __k=a.id||a;if(__vtFor!==__k){__vtFor=__k;if(mChosen(x))vTab=x.val.method}}__vtShown(a,x);__acMake(a,x);
   $("vName").textContent=a.name;$("vCity").textContent=a.city;
   [["vPrice","price"],["vCount","count"],["vFactor","factor"]].forEach(([id,k])=>{if(SR.activeElement!==$(id))$(id).value=x.val[k]??""});
   $("vCount").placeholder=String(x.qty??1);
   const res=mktOf(x);$("vRes").textContent=money(res);
-  renderCost(x);renderMC();updOpinion(x);
+  renderCost(x);renderMC();__csBarSync();updOpinion(x);
   {const dn=__avComplete(x),b=$("vDone");b.setAttribute("aria-pressed",dn);b.classList.toggle("on",dn);b.innerHTML=dn?__L("✓ التقييم مكتمل"):__L("○ التقييم غير مكتمل");b.title=dn?__L("اضغط لإرجاعه غير مكتمل"):__L("اضغط لتحديده مكتملًا")}
   $("tMkt").setAttribute("aria-selected",vTab==="market");$("tCst").setAttribute("aria-selected",vTab==="cost");paneSync(x);
   const p=num(x.val.price),c=num(x.val.count)??x.qty??1,f=x.val.useF?num(x.val.factor):null;
@@ -342,7 +429,7 @@ function opinionBase(x,m){const v=x.val||{};if(m==="cost"){const p=costParts(x);
 /* cost_warn_patch: عمر 0 لسنة صنع لاحقة، والقيمة السالبة 0، مع تحذير على الأصل */function opinionFor(x,m){const b=opinionBase(x,m);if(b==null)return null;const v=x.val||{},f=v.useF?pct(v.factor):null;return Math.max(0,b*(1-(f||0)/100))}
 function __avWarns(x,m){const v=x.val||{},W=[],NEG=__L("القيمة المحسوبة سالبة")+": "+__L("اعتُبرت")+" 0";if(m==="cost"){const p=costParts(x);if(p){if(num(v.life)==null)W.push(__L("العمر الافتراضي غير مُدخل"));if(p.future)W.push(__L("سنة الصنع بعد سنة التقييم")+": "+__L("اعتُبر العمر")+" 0");if(p.neg)W.push(NEG)}}else{const b=opinionBase(x,"market");if(b!=null&&b<0)W.push(NEG)}return W}
 function __avWarnShow(x,m){const sp=$("specs");if(!sp)return;let w=$("avWarn");if(!w){w=document.createElement("div");w.id="avWarn";w.className="cst-hid";w.setAttribute("role","status");sp.insertAdjacentElement("afterend",w)}const W=__avWarns(x,m);w.style.display=W.length?"":"none";w.innerHTML=W.map(s=>`<span class="dirty">⚠ ${esc(s)}</span>`).join(" · ")}
-function updOpinion(x){x=x||d();const v=x.val||{},m=vTab,nom=!mChosen(x);__avWarnShow(x,m);
+function updOpinion(x){x=x||d();const v=x.val||{},m=mChosen(x)?methodOf(x):vTab,nom=!mChosen(x);__avWarnShow(x,m);
   {const sb=$("specs");if(sb)sb.classList.toggle("usef",!!v.useF);const cb=$("spUseF");if(cb)cb.checked=!!v.useF;const fi=$("spF");if(fi){if(SR.activeElement!==fi)fi.value=v.factor??"";const fn=num(fi.value);fi.closest("td").classList.toggle("neg",fn!=null&&fn>0)}
    const rn=v.rnd!==false;sb&&sb.classList.toggle("rnd",rn);const rc=$("spRnd");if(rc)rc.checked=rn;
    {const tt=$("spTot");if(tt){const o=nom?null:opinionFor(x,m),q=num(x.qty)??1;if(o==null){tt.textContent="—";tt.classList.add("muted")}else{const u=rn?Math.trunc(o+1e-9):Math.round(o*100)/100,t=Math.round(u*q*100)/100;tt.textContent=rn?fmtN(t):t.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});tt.classList.remove("muted");tt.closest("td").title=`${fmtN(u)} × ${q}`}}}
@@ -427,8 +514,8 @@ function __ccSet(x,r,c){if(typeof HOST.conditionAdjustment!=="function")return f
 function __ccComp(x,r){const c=__ccCol(x);if(c)__ccSet(x,r,c);return r}
 // كل مقارنات الأصل بعد تغيّر حالته عن ‎prev‎ (اسم الحالة قبل التغيير)
 function __ccAsset(x,prev){if(__ccName(x.cond)===prev)return;const c=__ccCol(x);if(!c)return;let n=0;
-  ((x.val||{}).comps||[]).forEach(r=>{if(__ccSet(x,r,c))n++});if(n&&$("mcBox").innerHTML)renderMC(true)}
-function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChosen(d());if(box.hidden)return;
+  ((x.val||{}).comps||[]).forEach(r=>{const __pk=((r.f||{})[c.id]||{}).k;if(__ccSet(x,r,c)){n++;__csNoteK(x,r,c,__pk)}});if(n&&$("mcBox").innerHTML)renderMC(true)}
+function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market";if(box.hidden)return;
   const x=d(),rows=compsOf(x),sub=x.val.subj||(x.val.subj={});rows.forEach(r=>{if(!r.id)r.id=uid()});CF=colsOf(x);const TY=typeOf(x);
   const sig=[cur,TY.id,TY.name,CF.map(f=>f.nok?"n":"k").join(""),CF.map(f=>f.id+(f.kind==="cond"?"":String(x.specs[f.id]||""))).join(";"),x.cond,rows.map(r=>r.id).join(","),CF.map(f=>f.id).join(","),x.val.adoptId||""].join("|");
   if(!force&&box.innerHTML&&(mcLock||box.contains(SR.activeElement)||box.dataset.sig===sig)){if(box.dataset.sig===sig)mcFill(x);mcCalc();return}
@@ -456,7 +543,7 @@ function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChos
      persist();return}
    const t=el.dataset.t;if(!t)return;const x=d(),v=el.value;
    if(el.dataset.r==="s"){(x.val.subj||(x.val.subj={}))[el.dataset.f]=v;return}
-   const r=compsOf(x)[+el.dataset.r];if(!r)return;
+   const r=compsOf(x)[+el.dataset.r];if(!r)return;if(r.__auto)__acKeep(x);
    if(t==="v"||t==="k"){const f=(r.f||(r.f={}));(f[el.dataset.f]||(f[el.dataset.f]={}))[t]=v}else r[t]=v;
    mcCalc()});
  box.addEventListener("change",e=>{
@@ -469,16 +556,16 @@ function renderMC(force){const box=$("mcBox");box.hidden=vTab!=="market"||!mChos
    if(b.id==="mcZo"||b.id==="mcZi"){FITS.mc=false;mcZSet(Math.round((MCZ+(b.id==="mcZi"?.1:-.1))*10)/10);return}
    if(b.id==="mcZFit"){fitOne("mc");return}
    if(b.id==="mcOptBtn"){mcPopOpen=!mcPopOpen;$("mcPop").hidden=!mcPopOpen;b.setAttribute("aria-expanded",mcPopOpen);return}
-   if(b.id==="mcClr"){arm(b,()=>{rows.splice(0,rows.length);x.val.adoptId=null;renderMC(true);touch();toast(__L("تم حذف كل المقارنات"))});return}
+   if(b.id==="mcClr"){arm(b,()=>{rows.splice(0,rows.length);x.val.adoptId=null;__acSkip=true;renderMC(true);touch();toast(__L("تم حذف كل المقارنات"))});return}
    if(b.id==="mcFit"){fitCols(box.querySelector(".mct"),"mc");return}
-   if(b.id==="mcAddR"){rows.push(__ccComp(x,{id:uid(),desc:"",price:"",bid:"",f:compSeed(x),src:"",url:""}));renderMC(true);touch();const tr=box.querySelectorAll("tbody tr");const lt=tr[tr.length-1];const f=lt&&lt.querySelector("input[data-t]");if(f)f.focus();return}
+   if(b.id==="mcAddR"){__acKeep(x);rows.push(__ccComp(x,{id:uid(),desc:"",price:"",bid:"",f:compSeed(x),src:"",url:""}));renderMC(true);touch();const tr=box.querySelectorAll("tbody tr");const lt=tr[tr.length-1];const f=lt&&lt.querySelector("input[data-t]");if(f)f.focus();return}
    if(b.id==="mcAddF"){const f={id:uid(),label:__L("عمود ")+(CF.length+1),kl:null,base:false,hidden:false,cmp:true,nok:true,mco:true};typeOf(x).cols.push(f);renderMC(true);persist();$("specs").dataset.sig="";renderSpecTable(x);const h=box.querySelector(`[data-h="${f.id}"][data-hk="label"]`);if(h){h.focus();h.select()}return}
    if(b.dataset.mv!==undefined){const j=+b.dataset.mv,k=j+(+b.dataset.d);if(k<0||k>=CF.length)return;const tc=typeOf(x).cols,ia=tc.indexOf(CF[j]),ib=tc.indexOf(CF[k]);[tc[ia],tc[ib]]=[tc[ib],tc[ia]];renderMC(true);persist();$("specs").dataset.sig="";renderSpecTable(x);const nb=box.querySelector(`[data-mv="${k}"][data-d="${b.dataset.d}"]`);if(nb&&!nb.disabled)nb.focus();return}
    if(b.dataset.delf!==undefined){arm(b,()=>{const f=CF[+b.dataset.delf],T=typeOf(x);if(!f)return;const ix=T.cols.indexOf(f);if(ix>=0)(T.trash||(T.trash=[])).push(T.cols.splice(ix,1)[0]);persist();$("specs").dataset.sig="";renderData();renderMC(true);toast(__L("حُذف ")+f.label+__L(". يمكن استرجاعه من «محذوفة» تحت البيانات الفنية"))});return}
    if(b.dataset.rmf!==undefined){const f=CF[+b.dataset.rmf];if(f){f.mch=true;persist();renderMC(true);renderSpBar(x);toast(__L("أُخفي ")+f.label+__L(" من المقارنات فقط، وبقي في بيانات الأصل"))}return}
-   if(b.dataset.bs){const r=rows[+b.dataset.r];if(!r)return;r.basis=b.dataset.bs;if(num(b.dataset.bs==="bid"?r.bid:r.price)==null){toast(b.dataset.bs==="bid"?__L("اكتب السوم أولًا"):__L("اكتب السعر المطلوب أولًا"))}mcCalc();touch();return}
-   if(b.dataset.adp!==undefined){const r=rows[+b.dataset.adp];if(!r)return;const on=x.val.adoptId===r.id;x.val.adoptId=on?null:r.id;mcSync(x);renderMC(true);touch();toast(on?__L("أُلغي اعتماد المقارن"):__L("اعتُمد المقارن ")+(+b.dataset.adp+1)+__L(" لرأي القيمة"));return}
-   if(b.dataset.rmr!==undefined){arm(b,()=>{const rr=rows[+b.dataset.rmr];if(rr&&rr.id===x.val.adoptId)x.val.adoptId=null;rows.splice(+b.dataset.rmr,1);renderMC(true);touch();toast(__L("تم حذف المقارن"))});return}});
+   if(b.dataset.bs){const r=rows[+b.dataset.r];if(!r)return;if(r.__auto)__acKeep(x);r.basis=b.dataset.bs;if(num(b.dataset.bs==="bid"?r.bid:r.price)==null){toast(b.dataset.bs==="bid"?__L("اكتب السوم أولًا"):__L("اكتب السعر المطلوب أولًا"))}mcCalc();touch();return}
+   if(b.dataset.adp!==undefined){const r=rows[+b.dataset.adp];if(!r)return;if(r.__auto)__acKeep(x);const on=x.val.adoptId===r.id;x.val.adoptId=on?null:r.id;mcSync(x);renderMC(true);touch();toast(on?__L("أُلغي اعتماد المقارن"):__L("اعتُمد المقارن ")+(+b.dataset.adp+1)+__L(" لرأي القيمة"));return}
+   if(b.dataset.rmr!==undefined){arm(b,()=>{const rr=rows[+b.dataset.rmr];if(rr&&rr.id===x.val.adoptId)x.val.adoptId=null;rows.splice(+b.dataset.rmr,1);__acKeep(x);if(!rows.length)__acSkip=true;renderMC(true);touch();toast(__L("تم حذف المقارن"))});return}});
  let dg=null;
  box.addEventListener("dragstart",e=>{const h=e.target.closest&&e.target.closest("[data-dg]");if(!h)return;dg=+h.dataset.dg;e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain","col")}catch(err){}});
  box.addEventListener("dragover",e=>{if(dg==null)return;const th=e.target.closest&&e.target.closest("th[data-col]");box.querySelectorAll(".over").forEach(o=>o.classList.remove("over"));if(!th)return;e.preventDefault();box.querySelectorAll(`th[data-col="${th.dataset.col}"]`).forEach(o=>o.classList.add("over"))});
@@ -583,8 +670,8 @@ function renderCost(x){const v=x.val;renderCostT(x);
   $("cResOut").textContent=money(costOf(x));
   $("cFormula").textContent=p?`${p.r.toLocaleString("en-US")} × (1−${r2(p.phys)}${__L("٪)")}${p.fn?` × (1−${r2(p.fn)}${__L("٪)")}`:""}${p.ec?` × (1−${r2(p.ec)}${__L("٪)")}`:""} × ${p.c}${v.useF&&pct(v.factor)?` − ${r2(pct(v.factor))}${__L("٪")}`:""}`:__L("أدخل تكلفة الإحلال لحساب النتيجة")}
 SR.querySelectorAll("#vCst input[data-k]").forEach(el=>{el.oninput=()=>{d().val[el.dataset.k]=el.value;if(el.dataset.k==="count"&&SR.activeElement!==$("vCount"))$("vCount").value=el.value;renderVal()};el.onchange=touch});
-SR.querySelectorAll(".vtabs [data-vt]").forEach(b=>b.onclick=()=>setMethod(b.dataset.vt));
-SR.querySelector(".vtabs").addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();setMethod(vTab==="market"?"cost":"market");$(vTab==="market"?"tMkt":"tCst").focus()});
+SR.querySelectorAll(".vtabs [data-vt]").forEach(b=>b.onclick=()=>__vtShow(b.dataset.vt));
+SR.querySelector(".vtabs").addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;e.preventDefault();e.stopPropagation();__vtShow(vTab==="market"?"cost":"market");$(vTab==="market"?"tMkt":"tCst").focus()});
 function renderValSum(){const sum=l=>l.reduce((s,a)=>s+(__avFinal(stOf(a))||0),0),vc=l=>l.filter(a=>__avFinal(stOf(a))!=null).length;
   const f=A[cur].city,fl=A.filter(a=>a.city===f);
   const fv=vc(fl),av=vc(A);
@@ -675,15 +762,14 @@ function setMethod(m){const a=A[cur];if(!a||(m!=="market"&&m!=="cost"))return;co
   if(x.val.method===m){renderVal();return}
   x.val.method=m;if(m==="cost"){if(CST)cstApply(x);else{CST=cstOf(x.val);persist()}}
   touch();renderVal();toast(m==="cost"?__L("اعتُمد أسلوب التكلفة لتقييم هذا الأصل"):__L("اعتُمد أسلوب السوق لتقييم هذا الأصل"))}
-function needPick(){toast(__L("اختر أسلوب التقييم أولًا: السوق أو التكلفة"));[SR.querySelector(".vtabs"),$("vPick")].forEach(el=>{if(!el)return;el.classList.remove("flash");void el.offsetWidth;el.classList.add("flash")});
+function needPick(){toast(__L("اعتمد أسلوب التقييم أولًا بزر «اعتماد هذا الأسلوب»."));[__vaBtn(),$("vPick")].forEach(el=>{if(!el)return;el.classList.remove("flash");void el.offsetWidth;el.classList.add("flash")});
   const pk=$("vPick");if(pk&&!pk.hidden)pk.scrollIntoView({block:"nearest",behavior:"smooth"})}
 function paneSync(x){const ch=mChosen(x),pk=$("vPick"),vt=SR.querySelector(".vtabs");
-  $("vMkt").hidden=!ch||vTab!=="market";$("vCst").hidden=!ch||vTab!=="cost";if(pk)pk.hidden=ch;if(vt)vt.classList.toggle("need",!ch);
-  if(!ch){$("tMkt").setAttribute("aria-selected",false);$("tCst").setAttribute("aria-selected",false)}
+  $("vMkt").hidden=vTab!=="market";$("vCst").hidden=vTab!=="cost";if(pk)pk.hidden=ch;if(vt)vt.classList.toggle("need",!ch);
   if(pk){const sg=mSuggest(x);pk.querySelectorAll("[data-vpick]").forEach(b=>b.classList.toggle("sug",b.dataset.vpick===sg))}
-  $("tMkt").title=__L("اعتماد أسلوب السوق لتقييم هذا الأصل");$("tCst").title=__L("اعتماد أسلوب التكلفة لتقييم هذا الأصل")}
+  $("tMkt").title=__L("عرض أسلوب السوق");$("tCst").title=__L("عرض أسلوب التكلفة");__vaSync(x)}
 // تصدير الأسلوب: جدول مقارنات أصل بأسلوب السوق (نفس أعمدة تصدير المقارنات)
-function compBlock(a){const x=stOf(a),v=x.val||{};if(v.method!=="market")return null;const cl=colsOf(x),rows=v.comps||[];if(!rows.length)return null;
+function compBlock(a){const x=stOf(a),v=x.val||{};if(v.method!=="market")return null;const cl=colsOf(x),rows=__acReal(v.comps||[]);if(!rows.length)return null;
   const cc=[[hlv("mc:n","#"),9,6],[hlv("mc:adopt",__L("معتمد")),9,8],[hlv("mc:desc",__L("الوصف")),8,26],[hlv("mc:price",__L("السعر المطلوب")),11,14],[hlv("mc:bid",__L("السوم")),11,14],[__L("الأساس"),9,12],
     ...cl.flatMap(f=>f.nok?[[f.label,9,14]]:[[f.label,9,14],[f.label+" %",12,9]]),[HL["mc:sum"]?hlv("mc:sum","")+" %":__L("مجموع المعاملات %"),12,12],[hlv("mc:after",__L("القيمة بعد التسويات")),11,16],[hlv("mc:src",__L("المصدر")),8,14],[hlv("mc:url",__L("الرابط")),8,24]];
   // رقم فقط إن كانت القيمة كلها رقمية (‎num("8FBE30")‎ = 8 فيبقى الموديل نصًا)
@@ -771,7 +857,7 @@ function exportRows(mode){if(mode==="method"||mode==="methods")return methodShee
       methodOf(x)==="cost"?__L("التكلفة"):__L("السوق"),v.useF?pct(v.factor):null,u,u==null?null:r2(u*q),__avComplete(x)?__L("مكتمل"):__L("غير مكتمل"),score(x)]};
   const head=cols.map(c=>({v:c[0],s:1}));const fin=cols.length-3;
   // comparables block for one asset (its own columns)
-  const cBlock=a=>{const x=stOf(a),cl=colsOf(x),rows=((x.val||{}).comps)||[];if(!rows.length)return null;
+  const cBlock=a=>{const x=stOf(a),cl=colsOf(x),rows=__acReal(((x.val||{}).comps)||[]);if(!rows.length)return null;
     const cc=[[hlv("mc:n","#"),5,6],[hlv("mc:adopt",__L("معتمد")),8,2],[hlv("mc:desc",__L("الوصف")),26,2],[hlv("mc:price",__L("السعر المطلوب")),14,3],[hlv("mc:bid",__L("السوم")),14,3],[__L("الأساس"),11,2],...cl.flatMap(f=>f.nok?[[f.label,16,2]]:[[f.label,16,2],[f.label+" %",10,6]]),[HL["mc:sum"]?hlv("mc:sum","")+" %":__L("مجموع المعاملات %"),12,6],[hlv("mc:after",__L("القيمة بعد التسويات")),16,3],[hlv("mc:src",__L("المصدر")),16,2],[hlv("mc:url",__L("الرابط")),30,2]];
     const n=v=>{const k=num(v);return k==null?(String(v||"").trim()||null):k};
     const out=[cc.map(c=>({v:c[0],s:1}))];
@@ -1032,15 +1118,15 @@ const ccRow=()=>condCtx.kind==="comp"?compsOf(d())[condCtx.r]:null;
 const condSel=()=>{if(condCtx.kind==="comp"){const r=ccRow();const v=r&&((r.f||{}).cond||{}).v;return v?CONDS.findIndex(c=>c[0]===v):-1}return d().cond};
 function openCondPop(btn,ctx){const p=$("condPop");if(!p.hidden&&p._btn===btn){p.hidden=true;return}condCtx=ctx;p._btn=btn;condEditI=null;p.hidden=false;renderCondPop();
   const r=btn.getBoundingClientRect();p.style.left=(RTL?Math.max(8,r.right-p.offsetWidth):Math.max(8,Math.min(innerWidth-p.offsetWidth-8,r.left)))+"px";p.style.top=Math.max(8,Math.min(innerHeight-p.offsetHeight-8,r.bottom+4))+"px";p.scrollTop=0}
-function condPick(k){const name=k>=0&&CONDS[k]?CONDS[k][0]:"";if(condCtx.kind==="comp"){const r=ccRow();if(r){const f=r.f||(r.f={}),__p=String((f.cond||{}).v||"");(f.cond||(f.cond={})).v=name;if(name!==__p)__ccComp(d(),r)}renderMC(true);touch()}else{const x=d(),__p=__ccName(x.cond);x.cond=k<0?null:k;__ccAsset(x,__p);touch()}}
+function condPick(k){const name=k>=0&&CONDS[k]?CONDS[k][0]:"";if(condCtx.kind==="comp"){const r=ccRow();if(r){if(r.__auto)__acKeep(d());const f=r.f||(r.f={}),__p=String((f.cond||{}).v||"");(f.cond||(f.cond={})).v=name;if(name!==__p)__ccComp(d(),r)}renderMC(true);touch()}else{const x=d(),__p=__ccName(x.cond);x.cond=k<0?null:k;__ccAsset(x,__p);touch()}}
 const allData=()=>A.flatMap(a=>[a.saved,a.draft].filter(Boolean));
-const compCondRename=(o,n)=>allData().forEach(x=>((x.val||{}).comps||[]).forEach(r=>{const c=(r.f||{}).cond;if(c&&c.v===o)c.v=n}));
+const compCondRename=(o,n)=>allData().forEach(x=>{((x.val||{}).comps||[]).forEach(r=>{const c=(r.f||{}).cond;if(c&&c.v===o)c.v=n});__csRename(x,o,n)});
 
 // Asset-type list: one reusable list per category (TYPES[].alist), editable in place
 let atCtx={kind:"asset"},atEditI=null;
 const atRow=()=>atCtx.kind==="comp"?compsOf(d())[atCtx.r]:null;
 const atVal=()=>{if(atCtx.kind==="comp"){const r=atRow();return r?String(((r.f||{}).atype||{}).v||"").trim():""}return String(d().specs.atype||"").trim()};
-function atSet(v){const x=d();if(atCtx.kind==="comp"){const r=atRow();if(r){const f=r.f||(r.f={});(f.atype||(f.atype={})).v=v}renderMC(true);touch()}else{x.specs.atype=v;touch();if($("mcBox").innerHTML)renderMC(true)}}
+function atSet(v){const x=d();if(atCtx.kind==="comp"){const r=atRow();if(r){if(r.__auto)__acKeep(x);const f=r.f||(r.f={});(f.atype||(f.atype={})).v=v}renderMC(true);touch()}else{x.specs.atype=v;touch();if($("mcBox").innerHTML)renderMC(true)}}
 function openAtPop(btn,ctx){const p=$("atPop");if(!p.hidden&&p._btn===btn){p.hidden=true;return}$("condPop").hidden=true;atCtx=ctx;p._btn=btn;atEditI=null;p.hidden=false;p.innerHTML="";renderAtPop();
   const r=btn.getBoundingClientRect();p.style.left=(RTL?Math.max(8,r.right-p.offsetWidth):Math.max(8,Math.min(innerWidth-p.offsetWidth-8,r.left)))+"px";p.style.top=Math.max(8,Math.min(innerHeight-p.offsetHeight-8,r.bottom+4))+"px";p.scrollTop=0;const q=$("atNew");if(q&&atEditI==null)q.focus()}
 function atRowsHtml(){const T=typeOf(d()),L=atl(T),cv=atVal(),q=(($("atNew")||{}).value||"").trim();
@@ -1603,7 +1689,7 @@ $("layoutReset").onclick=()=>{try{flushPersist();writeLocal();
    default:return{v:txt((v.cx||{})[c.id]),f:"text"}}};
  const rptAsset=a=>{const x=stOf(a),v=x.val||{},TY=typeOf(x),m=methodOf(x),q=num(x.qty)??1,rn=v.rnd!==false;
    const unitOf=k=>{const o=opinionFor(x,k);return o==null?null:rn?Math.trunc(o+1e-9):r2(o)};
-   const cl=colsOf(x),rows=v.comps||[],cp=costParts(x),ar=adoptedRow(x),ageO=String((v.ov||{}).age??"").trim()!=="";
+   const cl=colsOf(x),rows=__acReal(v.comps||[]),cp=costParts(x),ar=adoptedRow(x),ageO=String((v.ov||{}).age??"").trim()!=="";
    const opinion=k=>{const u=unitOf(k);return{base:opinionBase(x,k),factor:v.useF?pct(v.factor):null,unit:u,qty:q,total:u==null?null:r2(u*q)}};
    return{id:a.id,name:a.name,folder:a.city,category:TY.name,atype:txt((x.specs||{}).atype),desc:txt(x.desc),notes:txt(x.notes),
      method:m,done:!!v.done,complete:!!(a.saved&&a.saved.val&&a.saved.val.done),dirty:isDirty(a),useF:!!v.useF,round:rn,

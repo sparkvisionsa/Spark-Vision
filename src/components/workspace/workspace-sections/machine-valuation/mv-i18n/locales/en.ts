@@ -2522,7 +2522,7 @@ export const mvEn = {
       approving: "Approving…",
       approvedToast: "The PDF was approved for Qima.",
       approveFailed: "Could not approve the PDF.",
-      draft: "The report is in draft mode, and the file will carry a “Draft” watermark.",
+      draft: "The report is in draft mode. The “Draft” watermark appears on the system-template report only.",
       draftOff: "Switch the report to final",
       notPdf: "Choose a PDF file.",
     },

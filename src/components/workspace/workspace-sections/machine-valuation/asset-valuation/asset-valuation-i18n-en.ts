@@ -18,6 +18,10 @@ export const AV_EN_PHRASES: ReadonlyArray<readonly [string, string]> = [
   ["-مع-المقارنات", "-with-comparables"],
   ["-بيانات-الأصول-حسب-الفئة", "-asset-data-by-category"],
   ["مشروع: ", "Project: "],
+  // method_view_patch.py — التبويبان للعرض فقط وزر «اعتماد هذا الأسلوب»
+  ["أُرجع التقييم «غير مكتمل» لأن أسلوب التكلفة ليس له قيمة بعد.", "Valuation set back to “Incomplete” because the cost approach has no value yet."],
+  ["أُرجع التقييم «غير مكتمل» لأن أسلوب السوق ليس له قيمة بعد.", "Valuation set back to “Incomplete” because the market approach has no value yet."],
+  ["اعتمد أسلوب التقييم أولًا بزر «اعتماد هذا الأسلوب».", "Adopt a valuation approach first with the “Adopt this approach” button."],
 ];
 
 /** Arabic text run → English. */
@@ -847,4 +851,11 @@ export const AV_EN_RUNS: Readonly<Record<string, string>> = {
   "القيمة المحسوبة سالبة": "Calculated value is negative",
   "اعتُبرت": "taken as",
   "لا توجد قيمة نهائية لهذا الأصل": "This asset has no final value yet",
+  // method_view_patch.py — التبويبان للعرض فقط وزر «اعتماد هذا الأسلوب»
+  "اعتماد هذا الأسلوب": "Adopt this approach",
+  "عرض أسلوب السوق": "View the market approach",
+  "عرض أسلوب التكلفة": "View the cost approach",
+  // comp_sync_patch.py — تحديث المقارنات من بيانات الأصل
+  "تم تحديث بيانات المقارنات حسب تعديل بيانات الأصل": "Comparables updated to match the change in the asset data",
+  "خانة": "cell(s)",
 };

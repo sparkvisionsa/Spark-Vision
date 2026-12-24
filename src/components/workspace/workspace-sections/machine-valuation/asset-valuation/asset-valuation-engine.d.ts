@@ -95,6 +95,14 @@ export interface AssetValuationHost {
   assetFinalValue?(input: { opinion: number | null; quantity: number | null; removeDecimals: boolean }): { unit: number; total: number } | null;
   /** نسبة الحالة للمقارن (‎mv-asset-condition-adjustment.ts‎): (درجة المقارن − درجة الأصل) × 10، أو ‎null‎ بلا حساب. بدونها لا حساب تلقائي. */
   conditionAdjustment?(assetCondition: string, comparableCondition: string): number | null;
+  /** يملك المستخدم تعديل بيانات الأصول (‎asset_data.edit‎)؛ ‎false‎ = صفحة للعرض فقط فلا تُنشأ المقارنات التلقائية. بدونها يُعدّ قابلًا للتعديل. */
+  canEdit?(): boolean;
+  /** تحديث المقارنات من بيانات الأصل (‎mv-asset-comp-sync.ts‎): لقطة الخانات المشتركة ← المقارنات التي ما زالت بقيمتها تأخذ قيمة الأصل الجديدة. بدونها لا تحديث. */
+  compSyncPlan?(
+    base: Record<string, unknown> | null | undefined,
+    current: Record<string, unknown>,
+    rows: ReadonlyArray<{ id: string; values: Record<string, string | null | undefined> }>,
+  ): { changes: Array<{ row: string; field: string; from: string; to: string }>; base: Record<string, string>; fields: string[] };
   /** سنة «تاريخ التقييم» في بيانات التقرير: سنة التقييم الافتراضية في أسلوب التكلفة. بدونها سنة الجهاز. */
   valuationYear?: number | null;
   /** يحوّل ملاحظة صوتية إلى نص (Gemini على الخادم). بدونها لا يظهر التحويل في بطاقة الملاحظة الصوتية. */
