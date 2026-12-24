@@ -68,7 +68,7 @@ function formatFinalValueOpinion(reportData: MvProjectReportData): string {
   if (!amount) return words;
 
   const numericValue = `(${amount} ر.س)`;
-  return words ? `${numericValue}${words}` : numericValue;
+  return words ? `${numericValue} ${words}` : numericValue;
 }
 
 function buildClientIdentity(reportData: MvProjectReportData): string {

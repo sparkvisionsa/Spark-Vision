@@ -2076,6 +2076,8 @@ export const mvEn = {
       previewReady: "Ready to preview.",
       missingWordTemplate: "No company Word template has been uploaded yet.",
       missingPptxTemplate: "No company PowerPoint template has been uploaded yet.",
+      templateFileMissingTag: "(template file missing)",
+      selectedTemplateFileMissing: "The template file is missing. Choose another template or upload the file again from settings.",
       pdfFailed: "Could not create the PDF. Ensure LibreOffice is available on the server, then retry.",
       loading: "Loading final report page…",
       loadFailed: "Could not load project data for the final report.",

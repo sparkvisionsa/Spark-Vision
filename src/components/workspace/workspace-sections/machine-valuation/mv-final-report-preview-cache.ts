@@ -40,8 +40,35 @@ export function clearFinalReportPreviewCache(): void {
   }
 }
 
+/** ‎FNV-1a‎ (‎32‎ بت): بصمة قصيرة ثابتة لنص، تكفي لمعرفة أن ربط المتغيرات تغيّر. */
+function hashText(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * بصمة قالب الشركة في مفتاح المعاينة: ملف آخر (‎gridFsFileId‎ / ‎uploadedAt‎) أو ربط متغيرات آخر
+ * يعني معاينة جديدة بدل إعادة ملف أُنشئ من القالب السابق.
+ */
+export function finalReportTemplateFingerprint(template: unknown): string {
+  if (!template || typeof template !== "object" || Array.isArray(template)) return "";
+  const row = template as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  return [
+    text(row.gridFsFileId),
+    text(row.uploadedAt),
+    hashText(JSON.stringify([row.variableMappings ?? [], row.excludedVariableNames ?? []])),
+  ].join(":");
+}
+
 export function finalReportPreviewStamp(input: {
   templateId: string;
+  /** ‎finalReportTemplateFingerprint‎ للقالب المختار. */
+  templateFingerprint?: string | null;
   updatedAt?: string | null;
   assetImagesPerRow?: number;
   clientImagesPerRow?: number;
@@ -50,6 +77,7 @@ export function finalReportPreviewStamp(input: {
 }): string {
   return [
     input.templateId.trim(),
+    String(input.templateFingerprint ?? "").trim(),
     String(input.updatedAt ?? "").trim(),
     String(input.assetImagesPerRow ?? ""),
     String(input.clientImagesPerRow ?? ""),

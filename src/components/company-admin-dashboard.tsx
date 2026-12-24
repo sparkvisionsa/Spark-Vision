@@ -738,6 +738,7 @@ function normalizeCompanyDocumentTemplate(
     excludedVariableNames: Array.isArray(data.excludedVariableNames)
       ? data.excludedVariableNames.map(String).map((name) => name.trim()).filter(Boolean).slice(0, 300)
       : [],
+    ...(data.fileMissing === true ? { fileMissing: true } : {}),
   };
 }
 
@@ -1576,6 +1577,9 @@ function userDisplayName(user: Pick<CompanyUserRow, "username" | "phone">): stri
   return user.phone?.trim() || user.username;
 }
 
+/** رسالة رفض الأرقام في «الاسم الذي يظهر في التقرير»؛ تظهر داخل نافذة إضافة/تعديل المستخدم نفسها. */
+const REPORT_NAME_LETTERS_ONLY = "الاسم الذي يظهر في التقرير يُكتب بالحروف فقط، بدون أرقام.";
+
 function isSafeValuationReportName(value: string): boolean {
   const normalized = value.trim();
   return (
@@ -2281,6 +2285,7 @@ export default function CompanyAdminDashboard({
   const [newEmail, setNewEmail] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newReportDisplayName, setNewReportDisplayName] = useState("");
+  const [newReportNameError, setNewReportNameError] = useState<string | null>(null);
   const [newJobTitle, setNewJobTitle] = useState("");
   const [newMembershipNo, setNewMembershipNo] = useState("");
 
@@ -2303,6 +2308,7 @@ export default function CompanyAdminDashboard({
   const [editEmail, setEditEmail] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editReportDisplayName, setEditReportDisplayName] = useState("");
+  const [editReportNameError, setEditReportNameError] = useState<string | null>(null);
   const [editJobTitle, setEditJobTitle] = useState("");
   const [editMembershipNo, setEditMembershipNo] = useState("");
   const [editNewPassword, setEditNewPassword] = useState("");
@@ -3360,9 +3366,10 @@ export default function CompanyAdminDashboard({
   const onAddUser = async () => {
     const reportDisplayName = newReportDisplayName.trim();
     if (reportDisplayName && !isSafeValuationReportName(reportDisplayName)) {
-      setSubmitError("الاسم الذي يظهر في التقرير يجب أن يكون اسماً نصياً ولا يمكن أن يكون رقم هاتف.");
+      setNewReportNameError(REPORT_NAME_LETTERS_ONLY);
       return;
     }
+    setNewReportNameError(null);
     setSubmitting(true);
     setSubmitError(null);
     setStatus(null);
@@ -3416,6 +3423,7 @@ export default function CompanyAdminDashboard({
     setEditEmail(u.email ?? "");
     setEditPhone(u.phone ?? "");
     setEditReportDisplayName(u.valuationReportDisplayName ?? "");
+    setEditReportNameError(null);
     setEditJobTitle(u.valuationReportJobTitle ?? "");
     setEditMembershipNo(u.valuationReportMembershipNo ?? "");
     setEditNewPassword("");
@@ -3429,9 +3437,10 @@ export default function CompanyAdminDashboard({
     if (!editTarget) return;
     const reportDisplayName = editReportDisplayName.trim();
     if (reportDisplayName && !isSafeValuationReportName(reportDisplayName)) {
-      setSubmitError("الاسم الذي يظهر في التقرير يجب أن يكون اسماً نصياً ولا يمكن أن يكون رقم هاتف.");
+      setEditReportNameError(REPORT_NAME_LETTERS_ONLY);
       return;
     }
+    setEditReportNameError(null);
     const body: Record<string, unknown> = {};
     const origEmail = editTarget.email ?? "";
     const origPhone = editTarget.phone ?? "";
@@ -4184,7 +4193,10 @@ export default function CompanyAdminDashboard({
                   type="button"
                   size="sm"
                   className="gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-700"
-                  onClick={() => setAddOpen(true)}
+                  onClick={() => {
+                    setNewReportNameError(null);
+                    setAddOpen(true);
+                  }}
                 >
                   <Plus className="h-4 w-4" />
                   مستخدم جديد
@@ -5497,11 +5509,20 @@ export default function CompanyAdminDashboard({
                 <Label className="text-[12px] font-bold text-slate-700">الاسم الذي يظهر في التقرير</Label>
                 <Input
                   value={newReportDisplayName}
-                  onChange={(e) => setNewReportDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    setNewReportDisplayName(e.target.value);
+                    setNewReportNameError(null);
+                  }}
                   placeholder="الاسم الكامل للمقيم"
                   className="h-11 rounded-xl border-slate-200"
                   dir="rtl"
+                  aria-invalid={newReportNameError ? true : undefined}
                 />
+                {newReportNameError ? (
+                  <p role="alert" className="rounded-lg border border-rose-100 bg-rose-50 px-3 py-2 text-[11.5px] font-semibold text-rose-700">
+                    {newReportNameError}
+                  </p>
+                ) : null}
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-1.5">
@@ -5754,11 +5775,20 @@ export default function CompanyAdminDashboard({
                     <Label className="text-[12px] text-slate-600">الاسم الذي يظهر في التقرير</Label>
                     <Input
                       value={editReportDisplayName}
-                      onChange={(e) => setEditReportDisplayName(e.target.value)}
+                      onChange={(e) => {
+                        setEditReportDisplayName(e.target.value);
+                        setEditReportNameError(null);
+                      }}
                       placeholder="الاسم الكامل للمقيم"
                       className="rounded-xl"
                       dir="rtl"
+                      aria-invalid={editReportNameError ? true : undefined}
                     />
+                    {editReportNameError ? (
+                      <p role="alert" className="rounded-lg border border-rose-100 bg-rose-50 px-3 py-2 text-[11.5px] font-semibold text-rose-700">
+                        {editReportNameError}
+                      </p>
+                    ) : null}
                     <p className="text-[10.5px] text-slate-400">رقم الهاتف مخصص للدخول ولا يظهر في التقرير.</p>
                   </div>
                   <div className="grid gap-1.5">

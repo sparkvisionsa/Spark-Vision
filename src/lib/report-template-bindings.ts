@@ -71,6 +71,8 @@ export const REPORT_TEMPLATE_SOURCE_OPTIONS: TemplateSourceOption[] = [
   { value: "static", label: "قيمة ثابتة يكتبها المستخدم", group: "other" },
 ];
 
+// أسماء المتغيرات النصية هنا هي نفسها في الخادم: ‎PPTX_TEMPLATE_VARIABLE_ALIASES‎
+// (pptx-template-merge.service.ts) و‎PLACEHOLDER_FIELDS‎ (docx-worker/merge_docx.py)، بالكتابتين.
 const DEFAULT_BINDINGS: Record<string, string> = {
   "عنوان_التقرير": "reportTitle",
   "العميل": "clientName",
@@ -78,17 +80,26 @@ const DEFAULT_BINDINGS: Record<string, string> = {
   "الرقم_المرجعي": "reportReference",
   "اسلوب_التقييم": "valuationMethod",
   "أسلوب_التقييم": "valuationMethod",
+  "الأسلوب_المستخدم": "valuationMethod",
   "الغرض_من_التقييم": "valuationPurpose",
   "اساس_القيمة": "valuationBasis",
+  "أساس_القيمة": "valuationBasis",
   "تاريخ_التقييم": "valuationDate",
   "تاريخ_الاتفاقية": "agreementDate",
   "تاريخ_المعاينة": "inspectionDate",
+  "أصلأصول": "assetSingularPlural",
   "نشاط_الشركة": "clientActivity",
   "ممثل_العميل": "clientRepresentativeName",
   "صفة": "clientRepresentativeRole",
+  "صفتة": "clientRepresentativeRole",
+  "هوية_المستخدمين_الأخرين": "intendedUsers",
+  "الأصل_المعنية_الأصل_محل_التقييم": "assetSubjectDescription",
+  "أساس_القيمة_المستخدم": "valuationBasisDefinition",
+  "فرضية_القيمة": "valuePremiseDefinition",
   "المدينة": "inspectionLocation",
   "رابط_قوقل_ماب": "inspectionMapUrl",
   "رأي_القيمة_رقما_وكتابة": "finalValueOpinion",
+  "رأي_القيمة_رقما_وكتابتا": "finalValueOpinion",
   "مرفق الصور1": "images.asset",
   "مرفق_الصور1": "images.asset",
   "صور_الاصول": "images.asset",

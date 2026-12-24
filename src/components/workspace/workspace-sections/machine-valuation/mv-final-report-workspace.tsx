@@ -78,6 +78,7 @@ import { MvDialogContent } from "./mv-dialog";
 import {
   finalReportPreviewCacheKey,
   finalReportPreviewStamp,
+  finalReportTemplateFingerprint,
   readFinalReportPreviewCacheAsync,
   writeFinalReportPreviewCache,
 } from "./mv-final-report-preview-cache";
@@ -134,6 +135,10 @@ type CompanyDocumentTemplateOption = {
   id: string;
   name: string;
   fileName: string;
+  /** بصمة الملف وربط المتغيرات: جزء من مفتاح المعاينة المحفوظة. */
+  fingerprint: string;
+  /** ملف القالب غير موجود في التخزين (‎fileMissing‎ من الخادم): يظهر ولا يُختار ولا يُنتج منه تقرير. */
+  fileMissing: boolean;
 };
 
 type ImageLayoutDraft = {
@@ -181,7 +186,13 @@ function companyDocumentTemplateOptions(
     const name = typeof row.name === "string" && row.name.trim()
       ? row.name.trim()
       : fileName.replace(/\.(docx|pptx)$/i, "").trim();
-    return [{ id, name, fileName }];
+    return [{
+      id,
+      name,
+      fileName,
+      fingerprint: finalReportTemplateFingerprint(row),
+      fileMissing: row.fileMissing === true,
+    }];
   });
 }
 
@@ -630,6 +641,8 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     if (!templateId) return;
     const stamp = finalReportPreviewStamp({
       templateId,
+      templateFingerprint: (format === "word" ? wordTemplates : pptxTemplates)
+        .find((template) => template.id === templateId)?.fingerprint,
       updatedAt: project.updatedAt,
       assetImagesPerRow:
         format === "word"
@@ -665,11 +678,13 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     };
   }, [
     activeTab,
+    pptxTemplates,
     previewUserId,
     project,
     projectId,
     selectedPptxTemplateId,
     selectedWordTemplateId,
+    wordTemplates,
   ]);
 
   useEffect(() => {
@@ -757,7 +772,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     if (!canEditReports) return;
     if (!project || busy) return;
     const templates = format === "word" ? wordTemplates : pptxTemplates;
-    if (!templates.some((template) => template.id === templateId)) return;
+    if (!templates.some((template) => template.id === templateId && !template.fileMissing)) return;
     const previousId = format === "word" ? selectedWordTemplateId : selectedPptxTemplateId;
     if (templateId === previousId) return;
 
@@ -917,6 +932,10 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         });
         return;
       }
+      if (wordTemplates.find((template) => template.id === selectedWordTemplateId)?.fileMissing) {
+        toast({ variant: "destructive", description: t("report.finalReportPage.selectedTemplateFileMissing") });
+        return;
+      }
       const action: BusyAction = mode === "file" ? "word" : "word-preview";
       setBusy(action);
       setBusyLabel(
@@ -926,6 +945,8 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
       );
       try {
         const capturedAt = Date.now();
+        // بصمة القالب كما كان لحظة بدء الإنتاج
+        const templateFingerprint = wordTemplates.find((template) => template.id === selectedWordTemplateId)?.fingerprint;
         const projectName = project.name || t("projects.table.project");
         const mediaStamp = await confirmReportMedia();
         const mergeInput = await prepareMvWordMergeInput({
@@ -969,6 +990,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
           result.pdfBlob,
           finalReportPreviewStamp({
             templateId: selectedWordTemplateId,
+            templateFingerprint,
             updatedAt: project.updatedAt,
             assetImagesPerRow: project.reportData?.wordAssetImagesPerRow,
             clientImagesPerRow: project.reportData?.clientDocumentsImagesPerRow,
@@ -992,7 +1014,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         setBusyLabel("");
       }
     },
-    [busy, canDownloadReports, canGenerateReports, confirmReportMedia, project, projectId, selectedWordTemplateId, setPreviewBlob, t, toast],
+    [busy, canDownloadReports, canGenerateReports, confirmReportMedia, project, projectId, selectedWordTemplateId, setPreviewBlob, t, toast, wordTemplates],
   );
 
   const runPptx = useCallback(
@@ -1006,6 +1028,10 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         });
         return;
       }
+      if (pptxTemplates.find((template) => template.id === selectedPptxTemplateId)?.fileMissing) {
+        toast({ variant: "destructive", description: t("report.finalReportPage.selectedTemplateFileMissing") });
+        return;
+      }
       const action: BusyAction = mode === "file" ? "pptx" : "pptx-preview";
       setBusy(action);
       setBusyLabel(
@@ -1015,6 +1041,8 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
       );
       try {
         const capturedAt = Date.now();
+        // بصمة القالب كما كان لحظة بدء الإنتاج
+        const templateFingerprint = pptxTemplates.find((template) => template.id === selectedPptxTemplateId)?.fingerprint;
         const projectName = project.name || t("projects.table.project");
         const mediaStamp = await confirmReportMedia();
         const result = await mergePptxReportTemplateViaServer({
@@ -1052,6 +1080,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
           result.pdfBlob,
           finalReportPreviewStamp({
             templateId: selectedPptxTemplateId,
+            templateFingerprint,
             updatedAt: project.updatedAt,
             assetImagesPerRow: project.reportData?.pptxAssetImagesPerRow,
             clientImagesPerRow: project.reportData?.pptxClientImagesPerRow,
@@ -1075,7 +1104,7 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
         setBusyLabel("");
       }
     },
-    [busy, canDownloadReports, canGenerateReports, confirmReportMedia, project, projectId, selectedPptxTemplateId, setPreviewBlob, t, toast],
+    [busy, canDownloadReports, canGenerateReports, confirmReportMedia, pptxTemplates, project, projectId, selectedPptxTemplateId, setPreviewBlob, t, toast],
   );
 
   if (!project) {
@@ -1111,6 +1140,10 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
     const isWord = format === "word";
     const templates = isWord ? wordTemplates : pptxTemplates;
     const selectedTemplateId = isWord ? selectedWordTemplateId : selectedPptxTemplateId;
+    // قالب اختاره المشروع سابقًا ثم فُقد ملفه: يبقى ظاهرًا في القائمة لكن بلا أزرار إنتاج
+    const selectedTemplateFileMissing = Boolean(
+      selectedTemplateId && templates.find((template) => template.id === selectedTemplateId)?.fileMissing,
+    );
     const activePreview = preview?.source === format ? preview : null;
     const selectLabel = isWord
       ? t("report.finalReportPage.selectWordTemplate")
@@ -1158,8 +1191,9 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
               </SelectTrigger>
               <SelectContent dir={dir}>
                 {templates.map((template) => (
-                  <SelectItem key={template.id} value={template.id}>
+                  <SelectItem key={template.id} value={template.id} disabled={template.fileMissing}>
                     {template.name}
+                    {template.fileMissing ? ` ${t("report.finalReportPage.templateFileMissingTag")}` : null}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -1176,7 +1210,16 @@ export default function MvFinalReportWorkspace({ projectId }: { projectId: strin
             ) : null}
           </div>
 
-          {selectedTemplateId ? (
+          {selectedTemplateFileMissing ? (
+            <div className="p-2.5">
+              <p
+                role="alert"
+                className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-center text-[10px] font-bold text-amber-900"
+              >
+                {t("report.finalReportPage.selectedTemplateFileMissing")}
+              </p>
+            </div>
+          ) : selectedTemplateId ? (
             <div className="grid gap-1.5 p-2.5 sm:grid-cols-3">
               {canEditReports ? <Button
                 type="button"

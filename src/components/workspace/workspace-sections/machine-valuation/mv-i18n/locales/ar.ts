@@ -2074,6 +2074,8 @@ export const mvAr = {
       previewReady: "جاهز للمعاينة.",
       missingWordTemplate: "لم يُرفع قالب Word للشركة بعد.",
       missingPptxTemplate: "لم يُرفع قالب PowerPoint للشركة بعد.",
+      templateFileMissingTag: "(ملف القالب غير موجود)",
+      selectedTemplateFileMissing: "ملف القالب غير موجود، اختر قالبًا آخر أو ارفع الملف من الإعدادات.",
       pdfFailed: "تعذر إنشاء PDF. تأكد من توفر LibreOffice على الخادم أو أعد المحاولة.",
       loading: "جاري تحميل صفحة التقرير النهائي…",
       loadFailed: "تعذر تحميل بيانات المشروع للتقرير النهائي.",

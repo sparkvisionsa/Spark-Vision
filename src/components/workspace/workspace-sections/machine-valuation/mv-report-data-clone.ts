@@ -1,7 +1,6 @@
 import { hasMeaningfulSimpleReportData } from "./mv-simple-project-progress";
 import {
   invalidateMvApiCache,
-  isMvTransientError,
   MvApiError,
   mvFetchJson,
   newIdempotencyKey,
@@ -33,21 +32,13 @@ export function buildWindowsStyleCopyName(
   return `${base} - ${suffix} (${Date.now()})`;
 }
 
+/**
+ * الطريق البديل يُستخدم فقط إذا كان مسار الخادم غير موجود (404).
+ * انتهاء المهلة أو 5xx أو انقطاع الشبكة لا يعني أن الخادم لم ينفّذ الطلب: قد يكمله بعد أن يتوقف
+ * المتصفح عن الانتظار. لذلك لا يُعاد بالطريق البديل حتى لا يُكتب مرتين؛ يظهر الخطأ للمستخدم.
+ */
 function isNotFoundError(error: unknown): boolean {
   return error instanceof MvApiError && error.status === 404;
-}
-
-/**
- * انتهاء المهلة لا يعني أن الخادم لم ينفّذ الاستنساخ: قد يكمله بعد أن يتوقف المتصفح عن الانتظار.
- * لذلك لا يُعاد بالمسار البديل حتى لا يُكتب مرتين؛ يظهر الخطأ ويعيد المستخدم المحاولة بنفسه.
- */
-function isTimeoutError(error: unknown): boolean {
-  return error instanceof MvApiError && (error.kind === "timeout" || error.status === 408 || error.status === 504);
-}
-
-function shouldFallbackClone(error: unknown): boolean {
-  if (isTimeoutError(error)) return false;
-  return isNotFoundError(error) || isMvTransientError(error);
 }
 
 /** لا تُنسخ من المشروع المصدر: رقم التقرير والقيمة النهائية وتفقيطها (تبقى قيم المشروع الحالي). مثل الخادم. */
@@ -100,7 +91,7 @@ async function cloneReportDataViaGetPatch(args: {
 
 /**
  * Clone reportData from source into target.
- * Prefers dedicated Nest endpoint; falls back to GET + PATCH on missing route or transient failures.
+ * Prefers dedicated Nest endpoint; falls back to GET + PATCH only when that route is missing (404).
  */
 export async function cloneReportDataFromProject(args: {
   targetProjectId: string;
@@ -134,7 +125,8 @@ export async function cloneReportDataFromProject(args: {
       result = { empty: false, project: remote.project };
     }
   } catch (error) {
-    if (!shouldFallbackClone(error)) throw error;
+    // مثل ‎duplicateMvProject‎: المهلة و5xx ومشاكل الشبكة تظهر للمستخدم ولا تنتقل للطريق البديل
+    if (!isNotFoundError(error)) throw error;
     result = await cloneReportDataViaGetPatch(args);
   }
 
@@ -152,7 +144,7 @@ export async function cloneReportDataFromProject(args: {
 
 /**
  * Duplicate project with reportData only.
- * Prefers dedicated Nest endpoint; falls back to create + PATCH.
+ * Prefers dedicated Nest endpoint; falls back to create + PATCH only when that route is missing (404).
  */
 export async function duplicateMvProject(args: {
   sourceProjectId: string;
@@ -165,7 +157,8 @@ export async function duplicateMvProject(args: {
       `/api/mv/projects/${encodeURIComponent(sourceProjectId)}/duplicate`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        // نفس المفتاح في إعادة المحاولة التلقائية: الخادم يرجع النسخة نفسها بدل إنشاء نسخة ثانية
+        headers: { "Content-Type": "application/json", "Idempotency-Key": newIdempotencyKey() },
         body: JSON.stringify({ locale: isArabic ? "ar" : "en" }),
       },
       {
@@ -179,7 +172,8 @@ export async function duplicateMvProject(args: {
       return result.project;
     }
   } catch (error) {
-    if (!isNotFoundError(error) && !isMvTransientError(error)) throw error;
+    // انتهاء المهلة أو خطأ ‎5xx‎ لا يعني أن الخادم لم ينشئ النسخة: يظهر الخطأ ولا يُنشأ بالمسار البديل.
+    if (!isNotFoundError(error)) throw error;
   }
 
   const [sourcePayload, list] = await Promise.all([
@@ -228,7 +222,8 @@ export async function duplicateMvProject(args: {
     { timeoutMs: 60_000, retries: 1, retryMutations: true },
   );
 
-  const reportData = source.reportData;
+  // رقم التقرير والقيمة النهائية وتفقيطها لا تُنسخ (يبقى رقم النسخة الذي حجزه الخادم). مثل ‎/clone-report-data‎.
+  const reportData = source.reportData ? reportDataForClone(source.reportData) : undefined;
   if (!reportData || !hasMeaningfulSimpleReportData(reportData)) {
     invalidateMvApiCache("projects:");
     return created;

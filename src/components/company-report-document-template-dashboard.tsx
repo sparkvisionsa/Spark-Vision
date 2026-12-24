@@ -74,6 +74,8 @@ export type CompanyReportDocumentTemplateForm = {
   variableMappings?: CompanyReportTemplateVariableMappingForm[];
   /** Detected rows removed from this dashboard. Re-uploading resets this list. */
   excludedVariableNames?: string[];
+  /** الخادم لم يجد ملف القالب في التخزين عند آخر حفظ: يُطلب رفعه من جديد. */
+  fileMissing?: boolean;
 };
 
 export { REPORT_TEMPLATE_SOURCE_OPTIONS, suggestedTemplateBinding } from "@/lib/report-template-bindings";
@@ -558,6 +560,12 @@ export function CompanyReportDocumentTemplateDashboard({
   const saveLabel = saving ? "جارٍ الحفظ" : "حفظ";
   const returnToTemplatesLabel = "العودة إلى القوالب";
 
+  /** قائمة الاستبعاد بدون ‎variable‎ (بالمقارنة نفسها ‎normalizeVariable‎): ربطه أو إضافته يعيده للدمج. */
+  const excludedWithout = (variable: string) => {
+    const key = normalizeVariable(variable);
+    return excluded.filter((name) => normalizeVariable(name) !== key);
+  };
+
   const updateMapping = (variable: string, patch: Partial<CompanyReportTemplateVariableMappingForm>) => {
     const key = normalizeVariable(variable);
     const current = mappings.find((item) => normalizeVariable(item.variable) === key);
@@ -571,7 +579,7 @@ export function CompanyReportDocumentTemplateDashboard({
     const next = current
       ? mappings.map((item) => (item.id === current.id ? nextItem : item))
       : [...mappings, nextItem];
-    onChange({ variableMappings: next, excludedVariableNames: excluded });
+    onChange({ variableMappings: next, excludedVariableNames: excludedWithout(variable) });
   };
 
   const removeRow = (row: TemplateRow) => {
@@ -586,7 +594,12 @@ export function CompanyReportDocumentTemplateDashboard({
   const addVariable = () => {
     const variable = newVariable.trim().replace(/^<<\s*|\s*>>$/g, "").replace(/^«\s*|\s*»$/g, "");
     if (!variable) return;
+    // متغير حُذف من لوحة الربط ثم أُضيف من جديد: يخرج من قائمة الاستبعاد، وإلا تجاهل الدمج ربطه
+    const nextExcluded = excludedWithout(variable);
     if (rows.some((row) => normalizeVariable(row.variable) === normalizeVariable(variable))) {
+      if (nextExcluded.length !== excluded.length) {
+        onChange({ variableMappings: mappings, excludedVariableNames: nextExcluded });
+      }
       setNewVariable("");
       return;
     }
@@ -599,7 +612,7 @@ export function CompanyReportDocumentTemplateDashboard({
           sourceKey: suggestedTemplateBinding(variable, activeModel),
         },
       ],
-      excludedVariableNames: excluded,
+      excludedVariableNames: nextExcluded,
     });
     setNewVariable("");
   };
@@ -656,6 +669,7 @@ export function CompanyReportDocumentTemplateDashboard({
               {templates.map((item) => (
                 <SelectItem key={item.id} value={item.id} className="text-[12px] font-bold">
                   {item.name}
+                  {item.fileMissing ? <span className="ms-1 text-orange-700">(ملف القالب غير موجود)</span> : null}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -750,6 +764,11 @@ export function CompanyReportDocumentTemplateDashboard({
                   حذف
                 </Button>
               </div>
+              {template.fileMissing ? (
+                <p role="alert" className="mt-2 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[12px] font-bold text-orange-800">
+                  ملف القالب غير موجود، ارفعه من جديد.
+                </p>
+              ) : null}
               <div className="mt-3 max-w-md">
                 <p className="mb-1 text-[11px] font-black text-slate-700">نموذج البيانات المستخدم للربط</p>
                 {modelSelect}
