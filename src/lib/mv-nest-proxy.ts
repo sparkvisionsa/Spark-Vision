@@ -28,6 +28,9 @@ const FORWARD_HEADERS = [
   "x-csrf-token",
   "x-request-id", "x-sv-client-id",
   "idempotency-key",
+  // رفع اعتماد PDF على أجزاء (‎approveTaqeemReportPdf‎): موضع الجزء وطوله، كما في الوكيل العام ‎api/[...path]‎
+  "x-upload-offset",
+  "x-upload-length",
   "user-agent",
 ] as const;
 

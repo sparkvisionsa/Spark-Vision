@@ -138,7 +138,8 @@ function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;b.classList.remove
   b.dataset.armed=1;b.classList.add("armed");toast(__L("اضغط مرة أخرى للتأكيد"));b._t=setTimeout(()=>{delete b.dataset.armed;b.classList.remove("armed")},3000)}
 const d=()=>A[cur].draft||(A[cur].draft=structuredClone(A[cur].saved));
 function score(x){let f=0;if(x.cond!==null)f++;if(x.qty>0)f++;if((x.specs.maker||"").trim())f++;if((x.specs.model||"").trim())f++;return Math.round(f/4*100)}
-const dirtySig=x=>JSON.stringify(x,(k,v)=>k==="compBase"||(k==="comps"&&Array.isArray(v)&&!(v=__acReal(v)).length)||(k==="subj"&&v&&typeof v==="object"&&!Array.isArray(v)&&!Object.keys(v).length)?undefined:v);
+/* done_dirty_patch: «مكتمل» ثم إلغاؤه ليس تعديلًا غير محفوظ */
+const dirtySig=x=>JSON.stringify(x,(k,v)=>(k==="done"&&v===false)||k==="compBase"||(k==="comps"&&Array.isArray(v)&&!(v=__acReal(v)).length)||(k==="subj"&&v&&typeof v==="object"&&!Array.isArray(v)&&!Object.keys(v).length)?undefined:v);
 const isDirty=a=>!!a.draft&&dirtySig(a.draft)!==dirtySig(a.saved);
 
 const inScope=a=>cityF==="all"||a.city===cityF;

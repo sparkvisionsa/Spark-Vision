@@ -1,5 +1,5 @@
 import { downloadBlob } from "@/lib/download-media";
-import { mvFetch, mvFetchJson } from "./mv-api-client";
+import { MvApiError, mvFetch, mvFetchJson } from "./mv-api-client";
 import { invalidateMvCachesForChange } from "./mv-realtime";
 import type { MvTaqeemStatus } from "./mv-taqeem-status";
 
@@ -166,6 +166,8 @@ export type MvTaqeemSettingsPatch = Partial<{
 /** مشروع بآلاف الأصول يُعاد فحصه كاملًا مع كل حفظ. */
 const TIMEOUT_MS = 90_000;
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+/** جزء واحد (‎3‎ ميجا) من ملف PDF «قيمة». */
+const UPLOAD_PART_TIMEOUT_MS = 2 * 60_000;
 
 const base = (projectId: string) => `/api/mv/projects/${encodeURIComponent(projectId)}/taqeem`;
 
@@ -290,6 +292,8 @@ export const cancelTaqeemReady = (projectId: string) => write(projectId, "/ready
  * يعتمد ملف PDF كنسخة «قيمة».
  * ‎capturedAt‎: لحظة بدء إنتاج الملف من بيانات المشروع (أو آخر تعديل للملف المختار من الجهاز)؛
  * مطلوب، ويرفض السيرفر الملف إن تغيّرت البيانات بعدها.
+ * يُرفع دائمًا على أجزاء (‎report-pdf/uploads‎، مثل ملفات الدعم): كل طلب أقل من حد ‎4.5‎ ميجا لمسار ‎/api‎ على Vercel.
+ * إن فشل الرفع في المنتصف تُلغى الجلسة في الخادم، والخطأ يصل كما هو.
  */
 export async function approveTaqeemReportPdf(
   projectId: string,
@@ -297,16 +301,56 @@ export async function approveTaqeemReportPdf(
   fileName: string,
   capturedAt: number,
 ): Promise<MvTaqeemScreen> {
-  const form = new FormData();
-  form.append("file", new File([file], fileName, { type: "application/pdf" }));
-  form.append("ageMs", String(Math.max(0, Math.round(Date.now() - capturedAt))));
-  const result = await mvFetchJson<RawTaqeemScreen>(
-    `${base(projectId)}/report-pdf`,
-    { method: "POST", body: form },
-    { timeoutMs: UPLOAD_TIMEOUT_MS },
-  );
-  forgetMvProjectCopies(projectId);
-  return expandScreen(result);
+  const uploads = `${base(projectId)}/report-pdf/uploads`;
+  let uploadId = "";
+  try {
+    const started = await mvFetchJson<{ uploadId: string; chunkSize: number }>(
+      uploads,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: fileName, size: file.size }) },
+      { timeoutMs: TIMEOUT_MS },
+    );
+    uploadId = started.uploadId;
+    const url = `${uploads}/${encodeURIComponent(uploadId)}`;
+    const partSize = Math.max(1, Math.floor(started.chunkSize));
+    let offset = 0;
+    while (offset < file.size) {
+      const part = file.slice(offset, Math.min(offset + partSize, file.size));
+      const saved = await mvFetchJson<{ offset: number }>(
+        url,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Upload-Offset": String(offset),
+            "X-Upload-Length": String(part.size),
+          },
+          body: part,
+        },
+        { timeoutMs: UPLOAD_PART_TIMEOUT_MS },
+      );
+      // رد غير متوقع من الخادم: رسالة الفشل المعتادة للزر (نص فارغ ← ‎mvErrorMessage‎ يعرض رسالته)
+      if (saved.offset !== offset + part.size) throw new MvApiError("", { kind: "unknown" });
+      offset = saved.offset;
+    }
+    // عمر الملف لحظة طلب الاعتماد، كما في الرفع بطلب واحد
+    const result = await mvFetchJson<RawTaqeemScreen>(
+      `${url}/complete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ageMs: String(Math.max(0, Math.round(Date.now() - capturedAt))) }),
+      },
+      { timeoutMs: UPLOAD_TIMEOUT_MS },
+    );
+    uploadId = "";
+    forgetMvProjectCopies(projectId);
+    return expandScreen(result);
+  } catch (error) {
+    if (uploadId) {
+      void mvFetch(`${uploads}/${encodeURIComponent(uploadId)}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 function fileNameOf(response: Response, fallback: string): string {

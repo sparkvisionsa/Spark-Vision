@@ -580,6 +580,10 @@ s = _comp_auto_engine(s)
 from comp_sync_patch import patch_engine as _comp_sync_engine
 s = _comp_sync_engine(s)
 
+# «مكتمل» ثم إلغاؤه (done: false) لا يُعدّ تعديلًا غير محفوظ (done_dirty_patch.py)
+from done_dirty_patch import patch_engine as _done_dirty_engine
+s = _done_dirty_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')
