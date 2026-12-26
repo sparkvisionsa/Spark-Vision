@@ -10,6 +10,7 @@ import { MvPageLoading } from "./mv-ui";
 import { useMvI18n } from "./mv-i18n";
 import { useMvLiveRefresh } from "./mv-realtime";
 import { handOffGatedProjectSummary } from "./mv-project-summary-loader";
+import { useMvProjectPresenceEnter } from "./mv-project-presence-live";
 
 type AccessState = "checking" | "allowed" | "retry";
 
@@ -108,6 +109,8 @@ export function MvProjectAccessGate({
     scopes: ["project", "permanent"],
     enabled: state === "allowed",
   });
+  // «يعمل حاليًا»: التبويب داخل المشروع بعد السماح فقط (التنقل بين تبويباته ليس خروجًا).
+  useMvProjectPresenceEnter(projectId, state === "allowed");
 
   if (state === "allowed") return <>{children}</>;
 

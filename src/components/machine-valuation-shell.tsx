@@ -81,6 +81,10 @@ import {
 import { MvExperienceBoundary } from "@/components/workspace/workspace-sections/machine-valuation/mv-experience-boundary";
 import { useMvI18n } from "@/components/workspace/workspace-sections/machine-valuation/mv-i18n";
 import {
+  MvProjectPresenceFeed,
+  MvProjectPresenceGuard,
+} from "@/components/workspace/workspace-sections/machine-valuation/mv-project-presence-live";
+import {
   MV_SETTINGS_SECTIONS,
   resolveSettingsSection,
   type MvSettingsSection,
@@ -619,6 +623,8 @@ function MachineValuationShellInner({ children }: { children: ReactNode }) {
       }}
     >
       <ValueTechServiceNavbar />
+      <MvProjectPresenceFeed />
+      <MvProjectPresenceGuard />
 
       <SidebarProvider
         defaultOpen

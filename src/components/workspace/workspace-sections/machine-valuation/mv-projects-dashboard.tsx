@@ -135,6 +135,7 @@ import { projectAssetFolderCount, projectProgressPctFromProject } from "./mv-sim
 import { useOpenMvTaqeem } from "./mv-taqeem-modal";
 import { MV_TAQEEM_STATUS_COLORS, MV_TAQEEM_STATUSES } from "./mv-taqeem-status";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
+import { MvProjectPresenceBadge } from "./mv-project-presence-live";
 import {
   clearMvProjectsViewState,
   MV_PROJECTS_PAGE_SIZES,
@@ -2821,6 +2822,7 @@ export default function MvProjectsDashboard() {
                               nameClassName="text-[13px] font-black"
                             />
                             {renderTaqeemBadge(project)}
+                            <MvProjectPresenceBadge projectId={project._id} className="mt-1" />
                           </td>
 
                           <td className="px-2 py-2 align-middle">
@@ -2932,6 +2934,7 @@ export default function MvProjectsDashboard() {
                             {renderStatusCell(project, workflowStatus)}
                             {renderProjectTypeCell(project)}
                             {renderTaqeemBadge(project)}
+                            <MvProjectPresenceBadge projectId={project._id} />
                           </div>
                           <div className="mt-1.5">
                             <ProjectQuickSteps project={project} />

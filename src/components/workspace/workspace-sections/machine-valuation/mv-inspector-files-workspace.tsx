@@ -48,6 +48,7 @@ import { useMvLiveRefresh } from "./mv-realtime";
 import { MV_SITE_UPLOAD_CONCURRENCY, upsertInspectorFile } from "./mv-site-file-uploads";
 import { useMvI18n } from "./mv-i18n";
 import { systemArabicFont as font } from "@/lib/system-fonts";
+import { REALTIME_CLIENT_HEADER, realtimeClientId } from "@/lib/realtime-client";
 
 const ACCEPT = "";
 const DEFAULT_INSPECTOR_FILE_LOCATION_IDS = [MV_ALL_LOCATIONS_VALUE];
@@ -324,6 +325,8 @@ export function MvInspectorFilesPanel({
         const xhr = new XMLHttpRequest();
         xhr.open("POST", xhrUrl);
         xhr.withCredentials = true;
+        // نفس رأس ‎fetch‎ (‎withRealtimeClientHeader‎): يميّز التبويب صدى كتابته، ويُحسب للمؤشر «يعمل حاليًا».
+        xhr.setRequestHeader(REALTIME_CLIENT_HEADER, realtimeClientId);
         xhr.upload.onprogress = (ev) => {
           if (ev.lengthComputable) {
             const pct = Math.round((100 * ev.loaded) / Math.max(ev.total, 1));

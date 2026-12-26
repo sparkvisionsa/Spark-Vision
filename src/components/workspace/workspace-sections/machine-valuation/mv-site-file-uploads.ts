@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MvInspectorFile } from "./types";
+import { REALTIME_CLIENT_HEADER, realtimeClientId } from "@/lib/realtime-client";
 
 /** Files uploaded at the same time (the server appends each one atomically). */
 export const MV_SITE_UPLOAD_CONCURRENCY = 3;
@@ -104,6 +105,8 @@ export function useMvSiteFileUploads({
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `/api/mv/projects/${pid}/inspectorFiles`);
         xhr.withCredentials = true;
+        // نفس رأس ‎fetch‎ (‎withRealtimeClientHeader‎): يميّز التبويب صدى كتابته، ويُحسب للمؤشر «يعمل حاليًا».
+        xhr.setRequestHeader(REALTIME_CLIENT_HEADER, realtimeClientId);
         xhr.upload.onprogress = (event) => {
           if (!event.lengthComputable) return;
           // Keep 100% for the moment the server has stored the file.
