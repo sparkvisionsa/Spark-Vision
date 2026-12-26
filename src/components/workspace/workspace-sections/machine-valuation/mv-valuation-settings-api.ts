@@ -2,6 +2,7 @@ import { toApiUrl } from "@/lib/api-url";
 import {
   normalizeValuationSettings,
   type ValuationSettings,
+  type ValuationRowHeight,
   type ValuationTableLook,
 } from "./asset-valuation/asset-valuation-defaults";
 
@@ -44,24 +45,33 @@ export function lookOf(raw: unknown): ValuationTableLook {
   const num = (v: unknown, min: number, max: number) =>
     typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v * 100) / 100)) : undefined;
   const widths = (v: unknown) => {
-    if (!v || typeof v !== "object") return undefined;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
     const out: Record<string, number> = {};
     for (const [k, w] of Object.entries(v as Record<string, unknown>)) {
       if (typeof w === "number" && Number.isFinite(w) && w > 0) out[k] = Math.round(w);
     }
     return out;
   };
-  const spt = o.spt && typeof o.spt === "object" ? (o.spt as Record<string, unknown>) : {};
-  const fits = o.fits && typeof o.fits === "object" ? (o.fits as Record<string, unknown>) : {};
-  const colw = o.colw && typeof o.colw === "object" ? (o.colw as Record<string, unknown>) : {};
+  const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+  const spt = obj(o.spt);
+  const fits = obj(o.fits);
+  const colw = obj(o.colw);
+  const rows = obj(o.rows);
+  const mct = obj(o.mct);
+  const rh = (v: unknown): ValuationRowHeight => (v === "c" || v === "r" ? v : "n");
   return {
     spt: { z: num(spt.z, 0.4, 1.4) ?? 1, two: !!spt.two },
     mcz: num(o.mcz, 0.4, 1.4) ?? 1,
     csz: num(o.csz, 0.4, 1.4) ?? 1,
     fits: { sp: !!fits.sp, mc: !!fits.mc, cs: !!fits.cs },
     colw: { sp: widths(colw.sp) ?? {}, mc: widths(colw.mc) ?? {}, cs: widths(colw.cs) ?? {} },
+    rows: { sp: rh(rows.sp), mc: rh(rows.mc), cs: rh(rows.cs) },
+    mct: { two: mct.two === true, zebra: mct.zebra === true, pin: mct.pin === true },
   };
 }
+
+/** مفتاح المتصفح الذي تقرأ منه صفحة «تقييم الأصول» ارتفاع الصفوف وخيارات جدول المقارنات (table_look_patch). */
+export const TABLE_LOOK_KEY = "assetReview.tableLook";
 
 export function fetchValuationSettings() {
   return request();
@@ -85,6 +95,7 @@ export function applyValuationLook(raw: ValuationTableLook | undefined | null) {
     localStorage.setItem("assetReview.csZ", String(look.csz));
     localStorage.setItem("assetReview.fits", JSON.stringify(look.fits));
     localStorage.setItem("assetReview.colw", JSON.stringify(look.colw));
+    localStorage.setItem(TABLE_LOOK_KEY, JSON.stringify({ rows: look.rows, mct: look.mct }));
   } catch {
     /* التخزين المحلي غير متاح: تبقى الصفحة بشكلها الحالي */
   }

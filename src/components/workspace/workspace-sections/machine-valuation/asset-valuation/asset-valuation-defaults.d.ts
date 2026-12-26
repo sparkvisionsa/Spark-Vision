@@ -50,13 +50,20 @@ export interface ValuationCostColumn {
   custom?: boolean;
 }
 
-/** شكل الجداول في الصفحة (حجم العرض، الاحتواء، عروض الأعمدة). */
+/** ارتفاع صفوف الجدول: مضغوط / عادي (الشكل الحالي) / مريح. */
+export type ValuationRowHeight = "c" | "n" | "r";
+
+/** شكل الجداول في الصفحة (حجم العرض، الاحتواء، عروض الأعمدة، ارتفاع الصفوف، وخيارات جدول المقارنات). */
 export interface ValuationTableLook {
   spt?: { z?: number; two?: boolean };
   mcz?: number;
   csz?: number;
   fits?: { sp?: boolean; mc?: boolean; cs?: boolean };
   colw?: { sp?: Record<string, number>; mc?: Record<string, number>; cs?: Record<string, number> };
+  /** غيابه = «عادي» لكل الجداول (الشكل الحالي). */
+  rows?: { sp?: ValuationRowHeight; mc?: ValuationRowHeight; cs?: ValuationRowHeight };
+  /** جدول المقارنات: العناوين على سطرين، تلوين الصفوف بالتناوب، تثبيت عمود «الوصف». غيابها = متوقفة. */
+  mct?: { two?: boolean; zebra?: boolean; pin?: boolean };
 }
 
 /** إعدادات التقييم (بدون أي قيم للأصول): القوائم والجداول والأعمدة. */

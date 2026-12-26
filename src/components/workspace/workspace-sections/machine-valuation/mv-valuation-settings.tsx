@@ -6,33 +6,24 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import Link from "@/components/prefetch-link";
 import {
-  ArrowDown,
-  ArrowUp,
-  Calculator,
-  Check,
-  Copy,
   Download,
   Loader2,
-  Minus,
   MoreHorizontal,
-  Plus,
   Redo2,
   RotateCcw,
   Save,
-  Scale,
-  Table2,
-  Trash2,
   Undo2,
   Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useMvI18n } from "./mv-i18n";
 import { useMvInPageNavigation } from "./mv-inpage-navigation";
@@ -46,12 +37,24 @@ import {
   valuationDefaults,
   valuationTemplates,
   type ValuationCostColumn,
+  type ValuationRowHeight,
   type ValuationSettings,
   type ValuationSpecColumn,
   type ValuationTableLook,
   type ValuationType,
 } from "./asset-valuation/asset-valuation-defaults";
 import {
+  COST_DIFF_KEYS,
+  SPEC_DIFF_KEYS,
+  changesCountText,
+  columnLibrary,
+  columnsDiff,
+  copyColumnsInto,
+  moveAmongShown,
+  reorderById,
+} from "./mv-valuation-columns";
+import {
+  TABLE_LOOK_KEY,
   fetchValuationSettings,
   lookOf,
   resetValuationSettings,
@@ -61,6 +64,31 @@ import {
   type ValuationSettingsRecord,
   type ValuationTypeSuggestion,
 } from "./mv-valuation-settings-api";
+import {
+  LOOK_PRESETS,
+  LOOK_ROW_H,
+  LOOK_SCREENS,
+  LOOK_SUPPORT,
+  LOOK_TABLES,
+  LOOK_ZOOM_MAX,
+  LOOK_ZOOM_MIN,
+  LOOK_ZOOM_STEP,
+  activePreset,
+  applyPreset,
+  applyToAll,
+  colwName,
+  lookChanges,
+  lookMetrics,
+  lookPreview,
+  resetTable,
+  tableLook,
+  withTableLook,
+  type LookPreviewCol,
+  type LookPreviewRow,
+  type LookScreen,
+  type LookTable,
+  type TableLookValues,
+} from "./mv-valuation-look";
 
 /* ألوان الحالات كما في صفحة «تقييم الأصول» */
 const COND_COLORS: Array<[string, string]> = [
@@ -112,9 +140,6 @@ const COMPARE_END: Array<{ key: string; name: string; flag?: McoFlag; hint?: str
   { key: "mc:url", name: "رابط المصدر", flag: "hu" },
 ];
 
-const ZOOM_MIN = 0.4;
-const ZOOM_MAX = 1.4;
-
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const clone = <T,>(value: T): T => structuredClone(value);
 
@@ -124,18 +149,6 @@ function move<T>(list: T[], index: number, delta: number): T[] {
   if (to < 0 || to >= next.length) return next;
   const [item] = next.splice(index, 1);
   next.splice(to, 0, item!);
-  return next;
-}
-
-/** يحرّك عنصرًا فوق/تحت جاره الظاهر في نفس القائمة المعروضة (قد تكون جزءًا من القائمة الكاملة). */
-function moveAmong<T extends { id: string }>(list: T[], shownIds: string[], id: string, delta: number): T[] {
-  const other = shownIds[shownIds.indexOf(id) + delta];
-  if (other === undefined) return list;
-  const next = list.slice();
-  const a = next.findIndex((x) => x.id === id);
-  const b = next.findIndex((x) => x.id === other);
-  if (a < 0 || b < 0) return list;
-  [next[a], next[b]] = [next[b]!, next[a]!];
   return next;
 }
 
@@ -246,196 +259,6 @@ function IconBtn({ label, onClick, disabled, children, danger, armed, small }: {
   );
 }
 
-function MoveBtns({ name, up, down }: { name: string; up?: () => void; down?: () => void }) {
-  return (
-    <div className="flex shrink-0 flex-col">
-      <IconBtn small label={`تحريك ${name} لأعلى`} disabled={!up} onClick={() => up?.()}>
-        <ArrowUp className="h-3.5 w-3.5" />
-      </IconBtn>
-      <IconBtn small label={`تحريك ${name} لأسفل`} disabled={!down} onClick={() => down?.()}>
-        <ArrowDown className="h-3.5 w-3.5" />
-      </IconBtn>
-    </div>
-  );
-}
-
-function AddInline({ placeholder, button, onAdd, extra }: {
-  placeholder: string;
-  button: string;
-  onAdd: (value: string) => boolean | void;
-  extra?: ReactNode;
-}) {
-  const [value, setValue] = useState("");
-  const submit = () => {
-    const v = value.trim();
-    if (!v) return;
-    if (onAdd(v) !== false) setValue("");
-  };
-  return (
-    <div className="mt-3 flex max-w-4xl flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-2">
-      <Input
-        value={value}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            submit();
-          }
-        }}
-        className="h-9 min-w-[9rem] flex-1 rounded-lg border-slate-200 bg-white px-2.5 text-[13px]"
-      />
-      {extra}
-      <Button type="button" size="sm" className="h-9 gap-1 bg-emerald-600 text-[12.5px] hover:bg-emerald-700" onClick={submit}>
-        <Plus className="h-4 w-4" /> {button}
-      </Button>
-    </div>
-  );
-}
-
-/** اختيار الفئة بأزرار واضحة. */
-function CategoryPicker({ types, value, onChange, label }: {
-  types: ValuationType[];
-  value: string;
-  onChange: (id: string) => void;
-  label: string;
-}) {
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      <span className="text-[12.5px] font-bold text-slate-600">{label}</span>
-      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={label}>
-        {types.map((type) => (
-          <button
-            key={type.id}
-            type="button"
-            role="tab"
-            aria-selected={type.id === value}
-            onClick={() => onChange(type.id)}
-            className={cn(
-              "h-8 rounded-full border px-3.5 text-[12.5px] font-bold transition",
-              type.id === value
-                ? "border-emerald-600 bg-emerald-600 text-white"
-                : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900",
-            )}
-          >
-            {type.name || "بدون اسم"}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** صف عمود: الاسم، الظهور، الترتيب، والحذف — نفس الشكل في الجداول الثلاثة. */
-function ColumnRow({ name, placeholder, onName, shown, onShown, always, hint, up, down, onDelete, deleteArmed, extra }: {
-  name: string;
-  placeholder: string;
-  onName: (value: string) => void;
-  shown: boolean;
-  /** بدون مفتاح ظهور: يعرض نص `always` بدلًا منه. */
-  onShown?: (value: boolean) => void;
-  always?: string;
-  hint?: ReactNode;
-  up?: () => void;
-  down?: () => void;
-  onDelete?: () => void;
-  deleteArmed?: boolean;
-  extra?: ReactNode;
-}) {
-  const title = name.trim() || placeholder;
-  return (
-    <li
-      className={cn(
-        "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-2 py-1.5 sm:flex-nowrap",
-        shown ? "border-slate-200 bg-white" : "border-dashed border-slate-300 bg-slate-50",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 basis-48 items-center gap-1.5">
-        {up || down ? <MoveBtns name={title} up={up} down={down} /> : <span className="w-6 shrink-0" />}
-        <div className="min-w-0 flex-1">
-          <Input
-            value={name}
-            placeholder={placeholder}
-            aria-label="اسم العمود"
-            onChange={(event) => onName(event.target.value)}
-            className={cn(
-              "h-9 rounded-lg border-slate-200 px-2.5 text-[13px] font-semibold",
-              !shown && "text-slate-400 line-through decoration-slate-300",
-            )}
-          />
-          {hint ? <p className="mt-0.5 px-1 text-[11px] leading-4 text-slate-500">{hint}</p> : null}
-        </div>
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-3 ps-7 sm:ps-0">
-        {onShown ? (
-          <Toggle label={`إظهار ${title}`} checked={shown} onChange={onShown} text={shown ? "ظاهر" : "مخفي"} />
-        ) : (
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11.5px] font-bold text-slate-500">{always}</span>
-        )}
-        {extra}
-        {onDelete ? (
-          <IconBtn label={`حذف ${title}`} danger armed={deleteArmed} onClick={onDelete}>
-            <Trash2 className="h-4 w-4" />
-          </IconBtn>
-        ) : (
-          <span className="w-8" />
-        )}
-      </div>
-    </li>
-  );
-}
-
-function GroupLabel({ children }: { children: ReactNode }) {
-  return <li className="px-1 pb-0.5 pt-3 text-[12px] font-bold text-slate-500 first:pt-0">{children}</li>;
-}
-
-/** معاينة رأس الجدول كما سيظهر في صفحة التقييم. */
-function TablePreview({ cols }: { cols: Array<{ label: string; cond?: boolean; small?: boolean }> }) {
-  return (
-    <>
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
-        <table className="w-max min-w-full border-collapse text-[12px]">
-          <thead>
-            <tr>
-              {cols.map((c, i) => (
-                <th
-                  key={i}
-                  title={c.cond ? "يظهر فقط عند تفعيل خياره في الأصل" : undefined}
-                  className={cn(
-                    "whitespace-nowrap border-b border-e border-slate-200 px-3 py-2 text-start font-bold last:border-e-0",
-                    c.cond ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-700",
-                    c.small && "px-2 text-slate-500",
-                  )}
-                >
-                  {c.label || "—"}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {[0, 1].map((r) => (
-              <tr key={r}>
-                {cols.map((c, i) => (
-                  <td key={i} className="border-e border-t border-slate-100 px-3 py-2.5 last:border-e-0">
-                    <span className="block h-2 rounded bg-slate-100" style={{ minWidth: c.small ? 14 : 36 }} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {cols.some((c) => c.cond) ? (
-        <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-slate-500">
-          <span className="inline-block h-3 w-3 rounded bg-amber-100 ring-1 ring-amber-300" /> يظهر فقط عند تفعيل خياره داخل
-          الأصل
-        </p>
-      ) : null}
-    </>
-  );
-}
-
 /* ───────── الصفحة ───────── */
 
 type TableKind = "asset" | "compare" | "cost";
@@ -457,12 +280,18 @@ function countChanges(now: ValuationSettings, saved: ValuationSettings): number 
     const removed = o.alist.filter((x) => !t.alist.includes(x)).length;
     n += added + removed;
     if (!added && !removed && !same(t.alist, o.alist)) n++;
-    if (!same([t.cols, t.cat, t.trash, t.tpl], [o.cols, o.cat, o.trash, o.tpl])) n++;
+    // أعمدة الفئة: كل عمود أُضيف أو حُذف أو تغيّر اسمه/ظهوره/مكانه = تعديل (نفس عدّاد «الرجوع للافتراضي»)
+    const cols = columnsDiff(t.cols, o.cols, SPEC_DIFF_KEYS);
+    n += cols || (same([t.cols, t.cat, t.trash, t.tpl], [o.cols, o.cat, o.trash, o.tpl]) ? 0 : 1);
   }
-  const rest = new Set([...Object.keys(now), ...Object.keys(saved)].filter((k) => k !== "CONDS" && k !== "TYPES"));
+  const cost = columnsDiff(now.CCOLS, saved.CCOLS, COST_DIFF_KEYS);
+  n += cost || (same(now.CCOLS, saved.CCOLS) ? 0 : 1);
+  const rest = new Set([...Object.keys(now), ...Object.keys(saved)].filter((k) => k !== "CONDS" && k !== "TYPES" && k !== "CCOLS" && k !== "UI"));
   rest.forEach((k) => {
     if (!same((now as unknown as Record<string, unknown>)[k], (saved as unknown as Record<string, unknown>)[k])) n++;
   });
+  // حجم الجداول وشكلها: كل قيمة تغيّرت (حجم جدول، مفتاح، ارتفاع صفوف، عرض عمود) = تعديل
+  n += lookChanges(now.UI, saved.UI);
   return Math.max(n, 1);
 }
 
@@ -962,7 +791,7 @@ export default function MvValuationSettings({ tab }: { tab: string }) {
       </header>
 
       {activeTab === "look" ? (
-        <LookTab draft={draft} update={update} />
+        <LookTab draft={draft} update={update} type={type} />
       ) : activeTab === "tables" ? (
         <TablesTab
           draft={draft}
@@ -1873,11 +1702,209 @@ function ListsTab({ draft, update, setTypeId, aiCats }: TabProps & {
 
 /* ───────── أعمدة الجداول ───────── */
 
-const TABLES: Array<{ id: TableKind; title: string; desc: string; icon: ReactNode }> = [
-  { id: "asset", title: "جدول الأصل", desc: "مواصفات الأصل ورأي القيمة", icon: <Table2 className="h-5 w-5" /> },
-  { id: "compare", title: "جدول المقارنات", desc: "أصول مشابهة من السوق", icon: <Scale className="h-5 w-5" /> },
-  { id: "cost", title: "جدول التكلفة", desc: "القيمة بأسلوب التكلفة", icon: <Calculator className="h-5 w-5" /> },
+const TABLES: Array<{ id: TableKind; title: string; desc: string }> = [
+  { id: "asset", title: "جدول الأصل", desc: "مواصفات الأصل ورأي القيمة" },
+  { id: "compare", title: "جدول المقارنات", desc: "أصول مشابهة من السوق" },
+  { id: "cost", title: "جدول التكلفة", desc: "القيمة بأسلوب التكلفة" },
 ];
+
+/** نص بلا شكل مرئي لقارئ الشاشة. */
+const SR_ONLY = "absolute h-px w-px overflow-hidden whitespace-nowrap [clip:rect(0_0_0_0)]";
+
+type ColTag = { text: string; tone?: "calc" | "step" | "plain" };
+type ColSwitch = { on: boolean; text: string; aria: string; onToggle: () => void; disabled?: boolean; title?: string };
+
+function RowSwitch({ on, text, aria, onToggle, disabled, title }: ColSwitch) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={aria}
+      title={title}
+      disabled={disabled}
+      onClick={onToggle}
+      className={cn(
+        "inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-[12.5px] font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0b7a53]",
+        on ? "text-[#065f40]" : "text-slate-500",
+        disabled ? "cursor-not-allowed opacity-55" : "cursor-pointer",
+      )}
+    >
+      <span className={cn("relative inline-block h-5 w-[34px] rounded-full transition-colors", on ? "bg-[#0b7a53]" : "bg-slate-300")}>
+        <span
+          className={cn(
+            "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.25)] transition-all",
+            on ? "start-4" : "start-0.5",
+          )}
+        />
+      </span>
+      <span>{text}</span>
+    </button>
+  );
+}
+
+function TagPill({ text, tone }: ColTag) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full px-2.5 py-[3px] text-[11.5px] font-bold",
+        tone === "calc" ? "bg-blue-50 text-blue-700" : tone === "step" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600",
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
+function LockMark() {
+  return (
+    <span title="عمود أساسي لا يُحذف" className="grid h-[34px] w-[34px] shrink-0 place-items-center text-slate-400">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" role="img" aria-label="أساسي">
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+      </svg>
+    </span>
+  );
+}
+
+/** سطر عمود في القائمة: مقبض السحب، والاسم، والعلامات، والمفاتيح، والحذف. الأعمدة الثابتة بلا مقبض. */
+function ColRow({ id, label, placeholder, onRename, dim, tags, switches, onDelete, locked, grip, lineAt, dragging, onDragOver, onDrop }: {
+  id: string;
+  label: string;
+  placeholder: string;
+  onRename: (value: string) => void;
+  dim?: boolean;
+  tags?: ColTag[];
+  switches?: ColSwitch[];
+  onDelete?: () => void;
+  locked?: boolean;
+  grip?: {
+    onDragStart: (event: ReactDragEvent<HTMLElement>) => void;
+    onDragEnd: () => void;
+    onKey: (delta: number) => void;
+  };
+  lineAt?: DropPos | null;
+  dragging?: boolean;
+  onDragOver?: (event: ReactDragEvent<HTMLElement>) => void;
+  onDrop?: (event: ReactDragEvent<HTMLElement>) => void;
+}) {
+  const title = label.trim() || placeholder;
+  return (
+    <li
+      data-col-id={id}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      className={cn(
+        "group relative flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 px-1.5 py-1 transition-colors hover:border-slate-300",
+        dim ? "bg-slate-50" : "bg-white",
+        dragging && "opacity-40",
+      )}
+    >
+      {lineAt ? <RowLine at={lineAt === "before" ? "top" : "bottom"} inset={8} offset={5} /> : null}
+      {grip ? (
+        <button
+          type="button"
+          draggable
+          onDragStart={grip.onDragStart}
+          onDragEnd={grip.onDragEnd}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+            e.preventDefault();
+            grip.onKey(e.key === "ArrowUp" ? -1 : 1);
+          }}
+          aria-label={`اسحب لإعادة ترتيب ${title}`}
+          title="اسحب لإعادة الترتيب، أو استخدم السهمين"
+          className={cn(GRIP, "h-[38px] w-7 group-hover:text-[#0b7a53]")}
+        >
+          <GripDots size={16} r={1.7} />
+        </button>
+      ) : (
+        <span aria-hidden="true" className="w-7 shrink-0" />
+      )}
+      <input
+        value={label}
+        placeholder={placeholder}
+        onChange={(e) => onRename(e.target.value)}
+        aria-label="اسم العمود"
+        className={cn(GHOST_INPUT, "h-[38px] flex-[1_1_150px] text-[14px] font-bold", dim && "text-slate-400")}
+      />
+      {tags?.map((tag) => <TagPill key={tag.text} {...tag} />)}
+      {switches?.map((s) => <RowSwitch key={s.aria} {...s} />)}
+      {onDelete ? (
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label={`حذف عمود ${title}`}
+          title="حذف"
+          className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg border-0 bg-transparent text-slate-400 transition hover:bg-red-50 hover:text-red-700"
+        >
+          <TrashIcon size={15} />
+        </button>
+      ) : locked ? (
+        <LockMark />
+      ) : (
+        <span aria-hidden="true" className="w-[34px] shrink-0" />
+      )}
+    </li>
+  );
+}
+
+type PreviewCol = { key: string; label: string; live: boolean; tint?: "calc"; small?: boolean; title?: string };
+
+/** معاينة مباشرة: رأس الجدول وصفّان. رأس العمود الحي يُسحب لتغيير مكانه؛ الثابت رمادي. */
+function LivePreview({ cols, rtl, drag, drop, onStart, onOver, onDrop, onEnd }: {
+  cols: PreviewCol[];
+  rtl: boolean;
+  drag: string | null;
+  drop: { id: string; pos: DropPos } | null;
+  onStart: (event: ReactDragEvent<HTMLElement>, id: string) => void;
+  onOver: (event: ReactDragEvent<HTMLElement>, id: string) => void;
+  onDrop: (event: ReactDragEvent<HTMLElement>) => void;
+  onEnd: () => void;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <div className="flex min-w-max">
+        {cols.map((c) => {
+          const on = c.live && drop?.id === c.key;
+          // في الاتجاه العربي «قبل» هو الحافة اليمنى
+          const right = on && (drop!.pos === "before") === rtl;
+          return (
+            <div
+              key={c.key}
+              data-pv-col={c.live ? c.key : undefined}
+              title={c.title}
+              draggable={c.live}
+              onDragStart={c.live ? (e) => onStart(e, c.key) : undefined}
+              onDragEnd={c.live ? onEnd : undefined}
+              onDragOver={c.live ? (e) => onOver(e, c.key) : undefined}
+              onDrop={c.live ? onDrop : undefined}
+              className={cn(
+                "flex-none border-e border-slate-200 last:border-e-0",
+                c.live ? "cursor-grab hover:!bg-green-100 active:cursor-grabbing" : "bg-slate-100 text-slate-500",
+                c.live && (c.tint === "calc" ? "bg-[#f8fbff]" : "bg-white"),
+                drag === c.key && "opacity-40",
+              )}
+              style={on ? { boxShadow: right ? "inset -3px 0 0 #0b7a53" : "inset 3px 0 0 #0b7a53" } : undefined}
+            >
+              <div className={cn("whitespace-nowrap border-b border-slate-200 py-2.5 text-[12.5px] font-bold", c.small ? "px-2" : "px-3")}>
+                {c.label || "—"}
+              </div>
+              {[0, 1].map((r) => (
+                <div key={r} className={cn("py-[11px]", c.small ? "px-2" : "px-3", r === 0 && "border-b border-slate-100")}>
+                  <span className="block h-2 rounded bg-slate-200/70" style={{ minWidth: c.small ? 14 : 36 }} />
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** أنواع أعمدة التكلفة التي تُحسب تلقائيًا؛ الباقي يُدخله المقيّم. */
+const COST_AUTO_TYPES = new Set(["calc", "op", "opr"]);
 
 function TablesTab({ draft, update, type, setTypeId, table, setTable, confirmThen, armedKey }: TabProps & {
   type: ValuationType;
@@ -1885,68 +1912,82 @@ function TablesTab({ draft, update, type, setTypeId, table, setTable, confirmThe
   table: TableKind;
   setTable: (t: TableKind) => void;
 }) {
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="grid gap-2 sm:grid-cols-3" role="tablist" aria-label="الجدول">
-        {TABLES.map((t) => {
-          const on = t.id === table;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => setTable(t.id)}
-              className={cn(
-                "flex items-center gap-3 rounded-2xl border p-3 text-start transition",
-                on
-                  ? "border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600"
-                  : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
-              )}
-            >
-              <span
-                className={cn(
-                  "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-                  on ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-500",
-                )}
-              >
-                {t.icon}
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[14px] font-bold text-slate-900">{t.title}</span>
-                <span className="block text-[12px] text-slate-500">{t.desc}</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {table === "cost" ? (
-        <CostTable draft={draft} update={update} confirmThen={confirmThen} armedKey={armedKey} />
-      ) : (
-        <SpecTables
-          draft={draft}
-          update={update}
-          type={type}
-          setTypeId={setTypeId}
-          compare={table === "compare"}
-          confirmThen={confirmThen}
-          armedKey={armedKey}
-        />
-      )}
-    </div>
-  );
-}
-
-function SpecTables({ draft, update, type, setTypeId, compare, confirmThen, armedKey }: TabProps & {
-  type: ValuationType;
-  setTypeId: (id: string) => void;
-  compare: boolean;
-}) {
-  const ti = draft.TYPES.findIndex((t) => t.id === type.id);
+  const { dir } = useMvI18n();
+  const rtl = dir !== "ltr";
   const catalog = useMemo(() => valuationCatalog(), []);
+  const costGroups = useMemo(() => valuationCostGroups(), []);
+  const isCost = table === "cost";
+  const compare = table === "compare";
+  const ti = draft.TYPES.findIndex((t) => t.id === type.id);
 
-  const setCol = (id: string, patch: Partial<ValuationSpecColumn>) =>
+  const [q, setQ] = useState("");
+  const [custom, setCustom] = useState("");
+  const [copyFrom, setCopyFrom] = useState("");
+  /** خطوات الحساب الظاهرة (فلتر عرض في هذه الصفحة فقط، لا يُحفظ): كأصل جديد، كلها مطفأة. */
+  const [steps, setSteps] = useState<Set<string>>(() => new Set());
+  useEffect(() => setQ(""), [table, type.id]);
+
+  /* ── السحب: من القائمة أو من رأس المعاينة، على نفس الترتيب ── */
+  const [drag, setDragState] = useState<string | null>(null);
+  const [drop, setDropState] = useState<{ id: string; pos: DropPos } | null>(null);
+  const dragRef = useRef<string | null>(null);
+  const dropRef = useRef<{ id: string; pos: DropPos } | null>(null);
+  const setDrag = (v: string | null) => {
+    dragRef.current = v;
+    setDragState(v);
+  };
+  const setDrop = (v: { id: string; pos: DropPos } | null) => {
+    if (dropRef.current?.id === v?.id && dropRef.current?.pos === v?.pos) return;
+    dropRef.current = v;
+    setDropState(v);
+  };
+  const startDrag = (event: ReactDragEvent<HTMLElement>, id: string) => {
+    event.stopPropagation();
+    try {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", id);
+      const row = event.currentTarget.closest("li");
+      if (row) event.dataTransfer.setDragImage(row, 20, 20);
+    } catch {
+      /* بعض المتصفحات تمنع صورة السحب */
+    }
+    setDrag(id);
+    setDrop(null);
+  };
+  const overAt = (event: ReactDragEvent<HTMLElement>, id: string, horizontal: boolean) => {
+    if (!dragRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const r = event.currentTarget.getBoundingClientRect();
+    const pos: DropPos = horizontal
+      ? event.clientX > r.left + r.width / 2 === rtl
+        ? "before"
+        : "after"
+      : event.clientY < r.top + r.height / 2
+        ? "before"
+        : "after";
+    setDrop({ id, pos });
+  };
+  const endDrag = () => {
+    setDrag(null);
+    setDrop(null);
+  };
+  const reorder = (dragId: string, targetId: string, pos: DropPos) =>
+    update((next) => {
+      if (isCost) next.CCOLS = reorderById(next.CCOLS, dragId, targetId, pos);
+      else next.TYPES[ti]!.cols = reorderById(next.TYPES[ti]!.cols, dragId, targetId, pos);
+    });
+  const finish = (event: ReactDragEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const d = dragRef.current;
+    const p = dropRef.current;
+    endDrag();
+    if (d && p && d !== p.id) reorder(d, p.id, p.pos);
+  };
+
+  /* ── التعديل ── */
+  const setSpec = (id: string, patch: Partial<ValuationSpecColumn>) =>
     update((next) => {
       const t = next.TYPES[ti]!;
       const col = t.cols.find((c) => c.id === id);
@@ -1957,8 +1998,44 @@ function SpecTables({ draft, update, type, setTypeId, compare, confirmThen, arme
         if (cat) cat.label = patch.label;
       }
     });
-  const moveCol = (ids: string[], id: string, delta: number) =>
-    update((next) => void (next.TYPES[ti]!.cols = moveAmong(next.TYPES[ti]!.cols, ids, id, delta)));
+  const setCost = (id: string, patch: Partial<ValuationCostColumn>) =>
+    update((next) => {
+      const col = next.CCOLS.find((c) => c.id === id);
+      if (col) Object.assign(col, patch);
+    });
+  const removeSpec = (id: string) =>
+    update((next) => {
+      const t = next.TYPES[ti]!;
+      const at = t.cols.findIndex((c) => c.id === id);
+      const [removed] = t.cols.splice(at, 1);
+      if (removed && !t.trash.find((c) => c.id === removed.id)) t.trash.push(removed);
+    });
+  /** نفس «إضافة عمود جاهز»: يرجع من المحذوفات بإعداداته، أو عمود جديد من الكتالوج/قائمة الفئة. */
+  const addReady = (pick: { id: string; label: string }) =>
+    update((next) => {
+      const t = next.TYPES[ti]!;
+      const back = t.trash.find((c) => c.id === pick.id);
+      t.trash = t.trash.filter((c) => c.id !== pick.id);
+      const kind = catalog.find((c) => c.id === pick.id)?.kind;
+      t.cols.push(back ? { ...back, hidden: false } : newSpecColumn(pick.id, pick.label, kind));
+      if (!t.cat.find((c) => c.id === pick.id)) t.cat.push({ id: pick.id, label: pick.label, hidden: false });
+    });
+  const addCustom = () => {
+    const value = custom.trim();
+    if (!value) return;
+    update((next) => {
+      if (isCost) {
+        const at = next.CCOLS.findIndex((c) => c.id === "op");
+        next.CCOLS.splice(at < 0 ? next.CCOLS.length : at, 0, { id: "u" + uid(), label: value, t: "txt", custom: true, hidden: false });
+        return;
+      }
+      const t = next.TYPES[ti]!;
+      const id = uid();
+      t.cat.push({ id, label: value, hidden: false });
+      t.cols.push(newSpecColumn(id, value));
+    });
+    setCustom("");
+  };
 
   /** العنوان المعروض للأعمدة الثابتة: المعدّل أو الافتراضي. */
   const hlv = (key: string, name: string) => (key in draft.HL ? draft.HL[key]! : name);
@@ -1968,361 +2045,495 @@ function SpecTables({ draft, update, type, setTypeId, compare, confirmThen, arme
       else next.HL[key] = value;
     });
 
-  const fixedRow = (h: { key: string; name: string; flag?: McoFlag; hint?: string }) => {
-    const shown = h.flag ? !draft.MCO[h.flag] : true;
-    const lastPrice = (h.flag === "hp" && draft.MCO.hb) || (h.flag === "hb" && draft.MCO.hp);
+  const query = q.trim();
+  const matches = (label: string) => !query || label.includes(query);
+
+  /* ── الأعمدة المعروضة ── */
+  const specCols = compare ? type.cols.filter((c) => c.kind !== "qty") : type.cols.filter((c) => !c.mco);
+  const costCols = draft.CCOLS.filter((c) => !c.g || steps.has(c.g));
+  const inCompare = (c: ValuationSpecColumn) => !c.hidden && !c.mch;
+  const listIds = (isCost ? costCols : specCols).filter((c) => matches(c.label)).map((c) => c.id);
+  const moveBy = (id: string, delta: number) =>
+    update((next) => {
+      if (isCost) next.CCOLS = moveAmongShown(next.CCOLS, listIds, id, delta);
+      else next.TYPES[ti]!.cols = moveAmongShown(next.TYPES[ti]!.cols, listIds, id, delta);
+    });
+  const rowDrag = (id: string) => ({
+    grip: { onDragStart: (e: ReactDragEvent<HTMLElement>) => startDrag(e, id), onDragEnd: endDrag, onKey: (delta: number) => moveBy(id, delta) },
+    lineAt: drop?.id === id ? drop.pos : null,
+    dragging: drag === id,
+    onDragOver: (e: ReactDragEvent<HTMLElement>) => overAt(e, id, false),
+    onDrop: finish,
+  });
+
+  const specRow = (col: ValuationSpecColumn) => {
+    const qty = col.kind === "qty";
+    const hiddenInAsset = compare && !!col.hidden && !col.mco;
+    const hint = hiddenInAsset
+      ? "مخفي في «جدول الأصل» — أظهره هناك أولًا"
+      : col.kind === "cond"
+        ? "من قائمة «الحالة»"
+        : col.id === "atype"
+          ? "من قائمة «نوع الأصل»"
+          : compare && col.mco
+            ? "في المقارنات فقط"
+            : null;
+    const tags: ColTag[] = [...(col.base ? [{ text: "أساسي" }] : []), ...(hint ? [{ text: hint }] : [])];
+    let switches: ColSwitch[];
+    if (!compare) {
+      switches = [
+        {
+          on: !col.hidden,
+          text: col.hidden ? "مخفي" : "ظاهر",
+          aria: `إظهار ${col.label}`,
+          onToggle: () => setSpec(col.id, { hidden: !col.hidden }),
+          disabled: qty,
+          title: qty ? "يظهر دائمًا" : undefined,
+        },
+      ];
+    } else {
+      const shown = inCompare(col);
+      switches = [
+        {
+          on: shown,
+          text: "في المقارنات",
+          aria: `إظهار ${col.label} في المقارنات`,
+          onToggle: () => setSpec(col.id, { mch: shown }),
+          disabled: hiddenInAsset,
+        },
+        {
+          on: !col.nok,
+          text: "نسبة تعديل %",
+          aria: `نسبة تعديل لعمود ${col.label}`,
+          onToggle: () => setSpec(col.id, { nok: !col.nok }),
+          disabled: !shown,
+        },
+      ];
+    }
     return (
-      <ColumnRow
-        key={h.key}
-        name={hlv(h.key, h.name)}
-        placeholder={h.name}
-        onName={(v) => setHl(h.key, h.name, v)}
-        shown={shown}
-        onShown={h.flag && !(shown && lastPrice) ? (v) => update((next) => void (next.MCO[h.flag!] = !v)) : undefined}
-        always={h.flag ? "ظاهر" : "يظهر دائمًا"}
-        hint={h.flag && shown && lastPrice ? "لا يمكن إخفاؤه: يجب أن يبقى عمود سعر واحد على الأقل" : h.hint}
+      <ColRow
+        key={col.id}
+        id={col.id}
+        label={col.label}
+        placeholder="اسم العمود"
+        onRename={(v) => setSpec(col.id, { label: v })}
+        dim={compare ? !inCompare(col) : !!col.hidden}
+        tags={tags}
+        switches={switches}
+        onDelete={!col.base && !qty ? () => removeSpec(col.id) : undefined}
+        locked={col.base || qty}
+        {...rowDrag(col.id)}
       />
     );
   };
 
-  if (!compare) {
-    const cols = type.cols.filter((c) => !c.mco);
-    const ids = cols.map((c) => c.id);
-    const inUse = new Set(type.cols.map((c) => c.id));
-    const available = [
-      ...type.trash.map((c) => ({ id: c.id, label: c.label })),
-      ...type.cat.filter((c) => !c.hidden).map((c) => ({ id: c.id, label: c.label })),
-      ...catalog.map((c) => ({ id: c.id, label: c.label })),
-    ].filter((c, i, list) => !inUse.has(c.id) && list.findIndex((q) => q.id === c.id) === i);
+  const costRow = (col: ValuationCostColumn) => {
+    const group = col.g ? costGroups.find((g) => g.id === col.g)?.label ?? col.g : null;
+    return (
+      <ColRow
+        key={col.id}
+        id={col.id}
+        label={col.label}
+        placeholder="اسم العمود"
+        onRename={(v) => setCost(col.id, { label: v })}
+        dim={col.hidden}
+        tags={[
+          COST_AUTO_TYPES.has(col.t) ? { text: "يُحسب تلقائيًا", tone: "calc" } : { text: "يُدخله المقيّم" },
+          ...(group ? [{ text: group, tone: "step" as const }] : []),
+        ]}
+        switches={[
+          {
+            on: !col.hidden,
+            text: col.hidden ? "مخفي" : "ظاهر",
+            aria: `إظهار ${col.label}`,
+            onToggle: () => setCost(col.id, { hidden: !col.hidden }),
+            disabled: !!col.lock,
+            title: col.lock ? "عمود أساسي يظهر دائمًا" : undefined,
+          },
+        ]}
+        onDelete={col.custom ? () => update((next) => void (next.CCOLS = next.CCOLS.filter((c) => c.id !== col.id))) : undefined}
+        locked={!!col.lock}
+        {...rowDrag(col.id)}
+      />
+    );
+  };
 
-    const preview = [
-      ...cols.filter((c) => !c.hidden).map((c) => ({ label: c.label })),
-      { label: hlv("sp:f", "التصفية %"), cond: true },
-      ...(!draft.XH.opr ? [{ label: hlv("sp:opr", "رأي قيمة الوحدة") }] : []),
-      ...(!draft.XH.tot ? [{ label: hlv("sp:tot", "رأي القيمة النهائية") }] : []),
-    ];
-
+  /** الأعمدة الثابتة (بداية/آخر الجدول): الاسم وإخفاء ما يُخفى — كما كانت، بلا سحب. */
+  const fixedRow = (h: { key: string; name: string; flag?: McoFlag; xh?: "opr" | "tot"; hint?: string }) => {
+    let sw: ColSwitch | null = null;
+    let shown = true;
+    if (h.flag) {
+      const flag = h.flag;
+      shown = !draft.MCO[flag];
+      const lastPrice = shown && ((flag === "hp" && draft.MCO.hb) || (flag === "hb" && draft.MCO.hp));
+      sw = {
+        on: shown,
+        text: shown ? "ظاهر" : "مخفي",
+        aria: `إظهار ${hlv(h.key, h.name)}`,
+        onToggle: () => update((next) => void (next.MCO[flag] = shown)),
+        disabled: !!lastPrice,
+        title: lastPrice ? "لا يمكن إخفاؤه: يجب أن يبقى عمود سعر واحد على الأقل" : undefined,
+      };
+    } else if (h.xh) {
+      const xh = h.xh;
+      shown = !draft.XH[xh];
+      sw = {
+        on: shown,
+        text: shown ? "ظاهر" : "مخفي",
+        aria: `إظهار ${hlv(h.key, h.name)}`,
+        onToggle: () =>
+          update((next) => {
+            if (shown) next.XH[xh] = true;
+            else delete next.XH[xh];
+          }),
+      };
+    }
+    return (
+      <ColRow
+        key={h.key}
+        id={h.key}
+        label={hlv(h.key, h.name)}
+        placeholder={h.name}
+        onRename={(v) => setHl(h.key, h.name, v)}
+        dim={!shown}
+        tags={[...(h.hint ? [{ text: h.hint }] : []), ...(sw ? [] : [{ text: "يظهر دائمًا" }])]}
+        switches={sw ? [sw] : []}
+      />
+    );
+  };
+  const fixedGroup = (title: string, items: Array<{ key: string; name: string; flag?: McoFlag; xh?: "opr" | "tot"; hint?: string }>) => {
+    const shown = items.filter((h) => matches(hlv(h.key, h.name)));
+    if (!shown.length) return null;
     return (
       <>
-        {draft.TYPES.length > 1 ? (
-          <CategoryPicker types={draft.TYPES} value={type.id} onChange={setTypeId} label="أعمدة فئة:" />
-        ) : null}
-        <Section title="هكذا سيظهر الجدول" desc={`جدول الأصل لفئة «${type.name}» في صفحة التقييم.`}>
-          <TablePreview cols={preview} />
-        </Section>
-        <Section
-          title="الأعمدة"
-          desc="غيّر اسم أي عمود بالكتابة عليه، أو أخفِه بالمفتاح، أو غيّر ترتيبه بالأسهم. بعض الأعمدة أساسية فلا تُحذف."
-        >
-          <ul className="flex max-w-4xl flex-col gap-1.5">
-            {cols.map((col, i) => {
-              const qty = col.kind === "qty";
-              const removable = !col.base && !qty;
-              return (
-                <ColumnRow
-                  key={col.id}
-                  name={col.label}
-                  placeholder="اسم العمود"
-                  onName={(v) => setCol(col.id, { label: v })}
-                  shown={!col.hidden}
-                  onShown={qty ? undefined : (v) => setCol(col.id, { hidden: !v })}
-                  always="يظهر دائمًا"
-                  hint={
-                    col.kind === "cond"
-                      ? "يُختار من قائمة «الحالة»"
-                      : col.id === "atype"
-                        ? "يُختار من قائمة «نوع الأصل»"
-                        : undefined
-                  }
-                  up={i > 0 ? () => moveCol(ids, col.id, -1) : undefined}
-                  down={i < cols.length - 1 ? () => moveCol(ids, col.id, 1) : undefined}
-                  onDelete={
-                    removable
-                      ? () =>
-                          update((next) => {
-                            const t = next.TYPES[ti]!;
-                            const at = t.cols.findIndex((c) => c.id === col.id);
-                            const [removed] = t.cols.splice(at, 1);
-                            if (removed && !t.trash.find((c) => c.id === removed.id)) t.trash.push(removed);
-                          })
-                      : undefined
-                  }
-                />
-              );
-            })}
-            <GroupLabel>أعمدة القيمة — دائمًا في آخر الجدول</GroupLabel>
-            {VALUE_COLS.map((h) => (
-              <ColumnRow
-                key={h.key}
-                name={hlv(h.key, h.name)}
-                placeholder={h.name}
-                onName={(v) => setHl(h.key, h.name, v)}
-                shown={h.xh ? !draft.XH[h.xh] : true}
-                onShown={
-                  h.xh
-                    ? (v) =>
-                        update((next) => {
-                          if (v) delete next.XH[h.xh!];
-                          else next.XH[h.xh!] = true;
-                        })
-                    : undefined
-                }
-                always="تلقائي"
-                hint={h.hint}
-              />
-            ))}
-          </ul>
+        <li className="px-1 pb-0.5 pt-2 text-[12px] font-bold text-slate-500">{title}</li>
+        {shown.map(fixedRow)}
+      </>
+    );
+  };
 
-          <div className="mt-3 flex max-w-4xl flex-wrap items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-2">
+  /* ── المعاينة ── */
+  const preview: PreviewCol[] = isCost
+    ? costCols
+        .filter((c) => !c.hidden)
+        .map((c) => ({ key: c.id, label: c.label, live: true, tint: COST_AUTO_TYPES.has(c.t) ? "calc" : undefined }))
+    : compare
+      ? [
+          ...COMPARE_START.filter((h) => !h.flag || !draft.MCO[h.flag]).map((h) => ({ key: h.key, label: hlv(h.key, h.name), live: false })),
+          ...specCols.filter(inCompare).flatMap((c) => [
+            { key: c.id, label: c.label, live: true },
+            ...(c.nok ? [] : [{ key: `${c.id}:%`, label: "%", live: false, small: true }]),
+          ]),
+          ...COMPARE_END.filter((h) => !h.flag || !draft.MCO[h.flag]).map((h) => ({ key: h.key, label: hlv(h.key, h.name), live: false })),
+        ]
+      : [
+          ...specCols.filter((c) => !c.hidden).map((c) => ({ key: c.id, label: c.label, live: true })),
+          { key: "sp:f", label: hlv("sp:f", "التصفية %"), live: false, title: "يظهر فقط عند تفعيل نسبة التصفية في الأصل" },
+          ...(!draft.XH.opr ? [{ key: "sp:opr", label: hlv("sp:opr", "رأي قيمة الوحدة"), live: false }] : []),
+          ...(!draft.XH.tot ? [{ key: "sp:tot", label: hlv("sp:tot", "رأي القيمة النهائية"), live: false }] : []),
+        ];
+
+  /* ── الرجوع للافتراضي: نفس المنطق والافتراضيات الحالية ── */
+  const defaults = useMemo(
+    () => (isCost ? null : newValuationType(type.tpl || "general")),
+    [isCost, type.tpl],
+  );
+  const costDefaults = useMemo(() => valuationCostDefaults(), []);
+  const diff = isCost ? columnsDiff(draft.CCOLS, costDefaults, COST_DIFF_KEYS) : columnsDiff(type.cols, defaults!.cols, SPEC_DIFF_KEYS);
+  const resetKey = isCost ? "cost" : `tpl:${type.id}`;
+  const armed = armedKey === resetKey;
+  const reset = () =>
+    confirmThen(resetKey, () =>
+      update((next) => {
+        if (isCost) {
+          next.CCOLS = valuationCostDefaults();
+          return;
+        }
+        const fresh = newValuationType(type.tpl || "general");
+        const t = next.TYPES[ti]!;
+        t.cols = fresh.cols;
+        t.cat = fresh.cat;
+        t.trash = [];
+      }),
+    );
+
+  const anyHidden = isCost
+    ? draft.CCOLS.some((c) => c.hidden && !c.lock)
+    : compare
+      ? specCols.some((c) => !c.hidden && c.mch)
+      : specCols.some((c) => c.hidden && c.kind !== "qty");
+  const showAll = () =>
+    update((next) => {
+      if (isCost) next.CCOLS.forEach((c) => void (c.lock || (c.hidden = false)));
+      else
+        next.TYPES[ti]!.cols.forEach((c) => {
+          if (compare) {
+            if (!c.hidden && c.kind !== "qty") c.mch = false;
+          } else if (!c.mco && c.kind !== "qty") c.hidden = false;
+        });
+    });
+
+  const library = isCost ? [] : columnLibrary(type, catalog);
+  const others = draft.TYPES.filter((t) => t.id !== type.id);
+  const source = others.find((t) => t.id === copyFrom) ?? others[0];
+
+  const rows = isCost ? costCols.filter((c) => matches(c.label)) : specCols.filter((c) => matches(c.label));
+  const startGroup = compare ? fixedGroup("في بداية الجدول", COMPARE_START) : null;
+  const endGroup = isCost
+    ? null
+    : compare
+      ? fixedGroup("في آخر الجدول", COMPARE_END)
+      : fixedGroup("أعمدة القيمة — دائمًا في آخر الجدول", VALUE_COLS);
+  const nothing = !rows.length && !startGroup && !endGroup;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* الجدول والفئة في شريط واحد */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+        <div role="group" aria-label="الجدول" className="flex flex-wrap gap-1.5">
+          {TABLES.map((t) => {
+            const on = t.id === table;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setTable(t.id)}
+                className={cn(
+                  "flex min-h-[52px] flex-col items-start gap-px rounded-xl border px-4 py-1.5 text-start transition",
+                  on ? "border-[#0b7a53] bg-[#ecfdf5] text-[#065f40]" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300",
+                )}
+              >
+                <span className="text-[14.5px] font-bold">{t.title}</span>
+                <span className="text-[12px] opacity-80">{t.desc}</span>
+              </button>
+            );
+          })}
+        </div>
+        {!isCost ? (
+          <label className="flex items-center gap-2 text-[13px] font-bold text-slate-600">
+            الفئة
             <select
-              value=""
-              onChange={(event) => {
-                const id = event.target.value;
-                const pick = available.find((c) => c.id === id);
-                if (!pick) return;
-                update((next) => {
-                  const t = next.TYPES[ti]!;
-                  const back = t.trash.find((c) => c.id === id);
-                  t.trash = t.trash.filter((c) => c.id !== id);
-                  const kind = catalog.find((c) => c.id === id)?.kind;
-                  t.cols.push(back ? { ...back, hidden: false } : newSpecColumn(pick.id, pick.label, kind));
-                  if (!t.cat.find((c) => c.id === id)) t.cat.push({ id: pick.id, label: pick.label, hidden: false });
-                });
-              }}
-              aria-label="إضافة عمود جاهز"
-              className="h-9 min-w-[10rem] rounded-lg border border-slate-200 bg-white px-2 text-[13px]"
+              value={type.id}
+              onChange={(e) => setTypeId(e.target.value)}
+              className="h-[42px] min-w-[170px] rounded-[10px] border border-slate-300 bg-white px-2.5 text-[14px] font-bold text-slate-900 outline-none focus:border-[#0b7a53] focus:shadow-[0_0_0_3px_rgba(11,122,83,.15)]"
             >
-              <option value="">+ إضافة عمود جاهز…</option>
-              {available.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
+              {draft.TYPES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name || "بدون اسم"}
                 </option>
               ))}
             </select>
-            <span className="text-[12px] text-slate-400">أو</span>
-            <NewColumn
-              onAdd={(value) =>
-                update((next) => {
-                  const t = next.TYPES[ti]!;
-                  const id = uid();
-                  t.cat.push({ id, label: value, hidden: false });
-                  t.cols.push(newSpecColumn(id, value));
-                })
-              }
-            />
-          </div>
-          <ResetLink
-            armed={armedKey === `tpl:${type.id}`}
-            onClick={() =>
-              confirmThen(`tpl:${type.id}`, () =>
-                update((next) => {
-                  const fresh = newValuationType(type.tpl || "general");
-                  const t = next.TYPES[ti]!;
-                  t.cols = fresh.cols;
-                  t.cat = fresh.cat;
-                  t.trash = [];
-                }),
-              )
-            }
-          >
-            إرجاع أعمدة فئة «{type.name}» كما كانت في الأصل
-          </ResetLink>
-        </Section>
-      </>
-    );
-  }
+          </label>
+        ) : null}
+      </div>
 
-  /* جدول المقارنات */
-  const cols = type.cols.filter((c) => c.kind !== "qty");
-  const ids = cols.map((c) => c.id);
-  const inCompare = (c: ValuationSpecColumn) => !c.hidden && !c.mch;
-  const preview = [
-    ...COMPARE_START.filter((h) => !h.flag || !draft.MCO[h.flag]).map((h) => ({ label: hlv(h.key, h.name) })),
-    ...cols.filter(inCompare).flatMap((c) => (c.nok ? [{ label: c.label }] : [{ label: c.label }, { label: "%", small: true }])),
-    ...COMPARE_END.filter((h) => !h.flag || !draft.MCO[h.flag]).map((h) => ({ label: hlv(h.key, h.name) })),
-  ];
-
-  return (
-    <>
-      {draft.TYPES.length > 1 ? (
-        <CategoryPicker types={draft.TYPES} value={type.id} onChange={setTypeId} label="أعمدة فئة:" />
-      ) : null}
-      <Section title="هكذا سيظهر الجدول" desc={`جدول المقارنات لفئة «${type.name}» في صفحة التقييم.`}>
-        <TablePreview cols={preview} />
-      </Section>
-      <Section
-        title="الأعمدة"
-        desc={
-          <>
-            أعمدة المواصفات تأتي من «جدول الأصل» بنفس أسمائها وترتيبها. مفتاح <b>«نسبة تعديل %»</b> يضيف بجانب العمود خانة
-            نسبة لتعديل الفرق بين أصلك والأصل المشابه.
-          </>
-        }
-      >
-        <ul className="flex max-w-4xl flex-col gap-1.5">
-          <GroupLabel>في بداية الجدول</GroupLabel>
-          {COMPARE_START.map(fixedRow)}
-          <GroupLabel>أعمدة المواصفات</GroupLabel>
-          {cols.map((col, i) => {
-            const hiddenInAsset = !!col.hidden && !col.mco;
-            const shown = inCompare(col);
-            return (
-              <ColumnRow
-                key={col.id}
-                name={col.label}
-                placeholder="اسم العمود"
-                onName={(v) => setCol(col.id, { label: v })}
-                shown={shown}
-                onShown={hiddenInAsset ? undefined : (v) => setCol(col.id, { mch: !v })}
-                always="مخفي"
-                hint={
-                  hiddenInAsset
-                    ? "مخفي في «جدول الأصل» — أظهره هناك أولًا"
-                    : col.mco
-                      ? "في المقارنات فقط"
-                      : undefined
-                }
-                up={i > 0 ? () => moveCol(ids, col.id, -1) : undefined}
-                down={i < cols.length - 1 ? () => moveCol(ids, col.id, 1) : undefined}
-                extra={
-                  <Toggle
-                    label={`نسبة تعديل ${col.label}`}
-                    checked={!col.nok}
-                    disabled={!shown}
-                    onChange={(v) => setCol(col.id, { nok: !v })}
-                    text="نسبة تعديل %"
-                  />
-                }
-              />
-            );
-          })}
-          <GroupLabel>في آخر الجدول</GroupLabel>
-          {COMPARE_END.map(fixedRow)}
-        </ul>
-        <p className="mt-3 text-[12px] text-slate-500">لإضافة عمود مواصفات جديد أو حذفه استخدم «جدول الأصل».</p>
-      </Section>
-    </>
-  );
-}
-
-function NewColumn({ onAdd }: { onAdd: (value: string) => void }) {
-  const [value, setValue] = useState("");
-  const submit = () => {
-    const v = value.trim();
-    if (!v) return;
-    onAdd(v);
-    setValue("");
-  };
-  return (
-    <>
-      <Input
-        value={value}
-        placeholder="اكتب اسم عمود جديد"
-        aria-label="اكتب اسم عمود جديد"
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            submit();
-          }
-        }}
-        className="h-9 min-w-[9rem] flex-1 rounded-lg border-slate-200 bg-white px-2.5 text-[13px]"
-      />
-      <Button type="button" size="sm" className="h-9 gap-1 bg-emerald-600 text-[12.5px] hover:bg-emerald-700" onClick={submit}>
-        <Plus className="h-4 w-4" /> إضافة عمود
-      </Button>
-    </>
-  );
-}
-
-function ResetLink({ armed, onClick, children }: { armed: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "mt-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-semibold transition",
-        armed ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "text-slate-500 hover:bg-slate-100 hover:text-slate-800",
-      )}
-    >
-      <RotateCcw className="h-3.5 w-3.5" />
-      {armed ? "اضغط مرة أخرى للتأكيد" : children}
-    </button>
-  );
-}
-
-function CostTable({ draft, update, confirmThen, armedKey }: TabProps) {
-  const groups = useMemo(() => valuationCostGroups(), []);
-  const ids = draft.CCOLS.map((c) => c.id);
-  const setCol = (id: string, patch: Partial<ValuationCostColumn>) =>
-    update((next) => {
-      const col = next.CCOLS.find((c) => c.id === id);
-      if (col) Object.assign(col, patch);
-    });
-  const groupName = (g: string) => groups.find((x) => x.id === g)?.label ?? g;
-
-  return (
-    <>
-      <Section title="هكذا سيظهر الجدول" desc="جدول أسلوب التكلفة في صفحة التقييم.">
-        <TablePreview cols={draft.CCOLS.filter((c) => !c.hidden).map((c) => ({ label: c.label, cond: !!c.g }))} />
-      </Section>
-      <Section
-        title="الأعمدة"
-        desc="غيّر اسم أي عمود، أو أخفِه، أو غيّر ترتيبه. بعض الأعمدة تظهر فقط عند تفعيل خيارها داخل الأصل (مثل الخردة)."
-      >
-        <ul className="flex max-w-4xl flex-col gap-1.5">
-          {draft.CCOLS.map((col, i) => (
-            <ColumnRow
-              key={col.id}
-              name={col.label}
-              placeholder="اسم العمود"
-              onName={(v) => setCol(col.id, { label: v })}
-              shown={!col.hidden}
-              onShown={col.lock ? undefined : (v) => setCol(col.id, { hidden: !v })}
-              always="يظهر دائمًا"
-              hint={
-                col.g
-                  ? `يظهر فقط عند تفعيل «${groupName(col.g)}» في الأصل`
-                  : col.custom
-                    ? "عمود أضفته أنت (نص)"
-                    : undefined
-              }
-              up={i > 0 ? () => update((next) => void (next.CCOLS = moveAmong(next.CCOLS, ids, col.id, -1))) : undefined}
-              down={
-                i < draft.CCOLS.length - 1
-                  ? () => update((next) => void (next.CCOLS = moveAmong(next.CCOLS, ids, col.id, 1)))
-                  : undefined
-              }
-              onDelete={
-                col.custom ? () => update((next) => void (next.CCOLS = next.CCOLS.filter((c) => c.id !== col.id))) : undefined
-              }
-            />
-          ))}
-        </ul>
-        <AddInline
-          placeholder="اكتب اسم عمود جديد"
-          button="إضافة عمود"
-          onAdd={(value) =>
-            update((next) => {
-              const at = next.CCOLS.findIndex((c) => c.id === "op");
-              next.CCOLS.splice(at < 0 ? next.CCOLS.length : at, 0, {
-                id: "u" + uid(),
-                label: value,
-                t: "txt",
-                custom: true,
-                hidden: false,
-              });
-            })
-          }
+      {/* معاينة مباشرة */}
+      <section aria-labelledby="pv-h" className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white px-5 py-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="pv-h" className="m-0 text-[16px] font-extrabold">
+            معاينة مباشرة — {isCost ? "جدول التكلفة" : `${compare ? "جدول المقارنات" : "جدول الأصل"} لفئة «${type.name}»`}
+          </h2>
+          <span className="text-[12.5px] text-slate-500">اسحب رأس أي عمود لتغيير مكانه · الأعمدة الرمادية ثابتة</span>
+        </div>
+        <LivePreview
+          cols={preview}
+          rtl={rtl}
+          drag={drag}
+          drop={drop}
+          onStart={startDrag}
+          onOver={(e, id) => overAt(e, id, true)}
+          onDrop={finish}
+          onEnd={endDrag}
         />
-        <ResetLink
-          armed={armedKey === "cost"}
-          onClick={() => confirmThen("cost", () => update((next) => void (next.CCOLS = valuationCostDefaults())))}
+      </section>
+
+      <div className="flex flex-wrap items-start gap-3">
+        {/* قائمة الأعمدة */}
+        <section
+          aria-labelledby="cols-h"
+          className="flex min-w-0 flex-[999_1_560px] flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
         >
-          إرجاع أعمدة جدول التكلفة كما كانت في الأصل
-        </ResetLink>
-      </Section>
-    </>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <h2 id="cols-h" className="m-0 text-[18px] font-extrabold">
+                {isCost ? "أعمدة جدول التكلفة" : `أعمدة «${type.name}»`}
+              </h2>
+              <p className="m-0 text-[13px] text-slate-500">
+                {isCost
+                  ? "الأعمدة الأساسية ثابتة الظهور، والباقي تظهره أو تخفيه."
+                  : compare
+                    ? "اختر ما يظهر في المقارنات وأي عمود له نسبة تعديل."
+                    : "رتّب، أعد التسمية، أظهر أو أخفِ. الأعمدة الأساسية لا تُحذف."}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" disabled={!anyHidden} onClick={showAll} className={cn(SOFT_BTN, "h-9 disabled:opacity-50")}>
+                إظهار الكل
+              </button>
+              <button
+                type="button"
+                disabled={!diff && !armed}
+                onClick={reset}
+                className={cn(
+                  "h-9 rounded-[10px] border px-3 text-[13px] font-bold transition",
+                  armed
+                    ? "border-red-200 bg-red-50 text-red-700"
+                    : diff
+                      ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                      : "cursor-default border-slate-200 bg-white text-slate-500",
+                )}
+              >
+                {armed ? "اضغط للتأكيد" : diff ? `الرجوع للافتراضي · ${changesCountText(diff)}` : "مطابق للافتراضي"}
+              </button>
+            </div>
+          </div>
+
+          <label className="flex h-[42px] items-center gap-2 rounded-[10px] border border-slate-300 bg-slate-50 px-3 focus-within:border-[#0b7a53] focus-within:shadow-[0_0_0_3px_rgba(11,122,83,.15)]">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <span className={SR_ONLY}>ابحث في الأعمدة</span>
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="ابحث عن عمود…"
+              className="h-[38px] min-w-0 flex-1 border-0 bg-transparent text-[14px] outline-none focus-visible:outline-none"
+            />
+          </label>
+
+          {isCost ? (
+            <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-[13px] font-bold text-slate-700">خطوات الحساب — شغّل الخطوة فتظهر أعمدتها</div>
+              <div className="flex flex-wrap gap-2">
+                {costGroups
+                  .map((g) => ({ ...g, count: draft.CCOLS.filter((c) => c.g === g.id).length }))
+                  .filter((g) => g.count > 0)
+                  .map((g) => {
+                    const on = steps.has(g.id);
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() =>
+                          setSteps((s) => {
+                            const n = new Set(s);
+                            if (n.has(g.id)) n.delete(g.id);
+                            else n.add(g.id);
+                            return n;
+                          })
+                        }
+                        className={cn(
+                          "inline-flex h-9 items-center gap-[7px] rounded-full border px-3 text-[13px] font-bold transition",
+                          on ? "border-[#0b7a53] bg-[#ecfdf5] text-[#065f40]" : "border-slate-300 bg-white text-slate-600",
+                        )}
+                      >
+                        <span aria-hidden="true" className={cn("h-[9px] w-[9px] rounded-full", on ? "bg-[#0b7a53]" : "bg-slate-300")} />
+                        {g.label}
+                        <span className="text-[11.5px] opacity-75">{colsCount(g.count)}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          ) : null}
+
+          <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {startGroup}
+            {startGroup && rows.length ? <li className="px-1 pb-0.5 pt-2 text-[12px] font-bold text-slate-500">أعمدة المواصفات</li> : null}
+            {isCost ? (rows as ValuationCostColumn[]).map(costRow) : (rows as ValuationSpecColumn[]).map(specRow)}
+            {endGroup}
+            {nothing ? <li className="p-4 text-center text-[13.5px] text-slate-500">لا يوجد عمود بهذا الاسم.</li> : null}
+          </ol>
+        </section>
+
+        <aside className="flex min-w-0 flex-[1_1_320px] flex-col gap-3">
+          <section aria-labelledby="lib-h" className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-col gap-0.5">
+              <h2 id="lib-h" className="m-0 text-[16px] font-extrabold">
+                {isCost ? "عمود جديد" : "مكتبة الأعمدة"}
+              </h2>
+              <p className="m-0 text-[13px] text-slate-500">
+                {isCost ? "عمود نصي يُدخله المقيّم، قبل «رأي القيمة»." : `أعمدة جاهزة غير موجودة في «${type.name}». اضغط لإضافتها.`}
+              </p>
+            </div>
+            {!isCost && library.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {library.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    data-lib-col={c.id}
+                    onClick={() => addReady(c)}
+                    className="h-[34px] rounded-full border border-dashed border-slate-400 bg-white px-3 text-[13px] font-semibold text-slate-900 transition hover:border-[#0b7a53] hover:text-[#065f40]"
+                  >
+                    + {c.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCustom();
+              }}
+              className="flex gap-2"
+            >
+              <label className="flex min-w-0 flex-1">
+                <span className={SR_ONLY}>اسم عمود جديد</span>
+                <input
+                  value={custom}
+                  onChange={(e) => setCustom(e.target.value)}
+                  placeholder={isCost || !library.length ? "اسم عمود جديد" : "أو اكتب عمودًا خاصًا"}
+                  className={cn(FIELD, "h-10 text-[13.5px]")}
+                />
+              </label>
+              <button
+                type="submit"
+                className="h-10 shrink-0 rounded-[10px] border-0 bg-[#0b7a53] px-3.5 text-[13.5px] font-bold text-white transition hover:bg-[#065f40]"
+              >
+                إضافة
+              </button>
+            </form>
+          </section>
+
+          {!isCost && source ? (
+            <section aria-labelledby="copy-h" className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white p-4">
+              <h2 id="copy-h" className="m-0 text-[16px] font-extrabold">
+                نسخ الأعمدة من فئة أخرى
+              </h2>
+              <p className="m-0 text-[13px] text-slate-500">ابدأ من إعداد جاهز بدل ترتيب كل عمود من جديد.</p>
+              <div className="flex flex-wrap gap-2">
+                <label className="flex min-w-[9rem] flex-1">
+                  <span className={SR_ONLY}>الفئة المصدر</span>
+                  <select
+                    value={source.id}
+                    onChange={(e) => setCopyFrom(e.target.value)}
+                    className={cn(FIELD, "h-10 px-2 text-[13.5px]")}
+                  >
+                    {others.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name || "بدون اسم"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => update((next) => void (next.TYPES[ti] = copyColumnsInto(next.TYPES[ti]!, source)))}
+                  className="h-10 shrink-0 rounded-[10px] border border-[#0b7a53] bg-white px-3.5 text-[13.5px] font-bold text-[#0b7a53] transition hover:bg-[#ecfdf5]"
+                >
+                  نسخ إلى «{type.name}»
+                </button>
+              </div>
+            </section>
+          ) : null}
+        </aside>
+      </div>
+    </div>
   );
 }
 
@@ -2343,164 +2554,526 @@ function readBrowserLook(): ValuationTableLook {
       return null;
     }
   };
+  const tl = json(TABLE_LOOK_KEY) as { rows?: unknown; mct?: unknown } | null;
   return lookOf({
     spt: json("assetReview.specTable") ?? undefined,
     mcz: Number(get("assetReview.mcZ")) || 1,
     csz: Number(get("assetReview.csZ")) || 1,
     fits: json("assetReview.fits") ?? undefined,
     colw: json("assetReview.colw") ?? undefined,
+    rows: tl?.rows,
+    mct: tl?.mct,
   });
 }
 
-function ZoomStepper({ value, onChange, title }: { value: number; onChange: (v: number) => void; title: string }) {
-  const step = (d: number) => onChange(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((value + d) * 10) / 10)));
-  return (
-    <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white">
-      <button
-        type="button"
-        aria-label={`تصغير ${title}`}
-        disabled={value <= ZOOM_MIN}
-        onClick={() => step(-0.1)}
-        className="flex h-9 w-9 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30"
-      >
-        <Minus className="h-4 w-4" />
-      </button>
-      <span className="min-w-[3.5rem] text-center text-[13.5px] font-bold tabular-nums text-slate-800" aria-label={`حجم ${title}`}>
-        {Math.round(value * 100)}%
-      </span>
-      <button
-        type="button"
-        aria-label={`تكبير ${title}`}
-        disabled={value >= ZOOM_MAX}
-        onClick={() => step(0.1)}
-        className="flex h-9 w-9 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30"
-      >
-        <Plus className="h-4 w-4" />
-      </button>
-    </div>
-  );
-}
+const LOOK_NAMES: Record<LookTable, { short: string; full: string }> = {
+  sp: { short: "الأصل", full: "جدول الأصل" },
+  mc: { short: "المقارنات", full: "جدول المقارنات" },
+  cs: { short: "التكلفة", full: "جدول التكلفة" },
+};
+const ROW_NAMES: Array<[ValuationRowHeight, string]> = [
+  ["c", "مضغوط"],
+  ["n", "عادي"],
+  ["r", "مريح"],
+];
 
-function LookLine({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
+/** مفتاح بشكل التصميم (46×28) مع اسم ومساعدة في سطر. */
+function LookSwitch({ name, help, on, onToggle, disabled }: { name: string; help: string; on: boolean; onToggle: () => void; disabled?: boolean }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 py-3 first:border-t-0 first:pt-0">
-      <div className="min-w-0">
-        <p className="text-[13px] font-semibold text-slate-800">{title}</p>
-        {help ? <p className="text-[11.5px] leading-5 text-slate-500">{help}</p> : null}
+    <div className="flex items-center gap-3 border-b border-slate-100 py-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-[14px] font-bold">{name}</span>
+        <span className="text-[12.5px] leading-relaxed text-slate-500">{help}</span>
       </div>
-      {children}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={name}
+        disabled={disabled}
+        onClick={onToggle}
+        className={cn(
+          "relative h-7 w-[46px] flex-none rounded-full border-0 p-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b7a53]",
+          on ? "bg-[#0b7a53]" : "bg-slate-300",
+          disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "absolute top-[3px] h-[22px] w-[22px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,.25)] transition-all",
+            on ? "start-[21px]" : "start-[3px]",
+          )}
+        />
+      </button>
     </div>
   );
 }
 
-function LookTab({ draft, update }: Pick<TabProps, "draft" | "update">) {
-  const look = lookOf(draft.UI);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 4000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const setLook = (fn: (l: ValuationTableLook) => void) =>
-    update((next) => {
-      const l = lookOf(next.UI);
-      fn(l);
-      next.UI = l;
-    });
-  const widths = (k: "sp" | "mc" | "cs") => Object.keys(look.colw?.[k] ?? {}).length;
+function LookStat({ label, value, tone }: { label: string; value: string; tone?: "ok" | "warn" }) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-0.5 rounded-xl px-3 py-2.5",
+        tone === "ok" ? "bg-green-100" : tone === "warn" ? "bg-amber-100" : "bg-slate-50",
+      )}
+    >
+      <span className="text-[12px] font-semibold text-slate-600">{label}</span>
+      <span className="text-[20px] font-extrabold tabular-nums">{value}</span>
+    </div>
+  );
+}
 
-  const tables: Array<{ key: "sp" | "mc" | "cs"; title: string }> = [
-    { key: "sp", title: "جدول الأصل" },
-    { key: "mc", title: "جدول المقارنات" },
-    { key: "cs", title: "جدول التكلفة" },
-  ];
+/** معاينة الجدول بقيم مثال ثابتة، بالحجم الفعلي على الشاشة المختارة ومع كل خيارات الشكل. */
+function LookPreview({ t, cols, rows, widths, zoom, v, pinOk, onResize, onAuto }: {
+  t: LookTable;
+  cols: LookPreviewCol[];
+  rows: LookPreviewRow[];
+  widths: number[];
+  zoom: number;
+  v: TableLookValues;
+  pinOk: boolean;
+  onResize: (event: ReactPointerEvent<HTMLSpanElement>, key: string, width: number) => void;
+  onAuto: (key: string) => void;
+}) {
+  const rowH = LOOK_ROW_H[t][v.rows] * zoom;
+  const pinOn = t === "mc" && v.pin && pinOk;
+  const two = t === "mc" && v.two;
+  const total = widths.reduce((a, w) => a + Math.round(w * zoom), 0);
+  const fs = (t === "mc" ? 10.63 : 11.48) * zoom;
+  const sticky = (c: LookPreviewCol): CSSProperties => (pinOn && c.pin ? { position: "sticky", insetInlineStart: 0, zIndex: 2 } : {});
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+        <table
+          className="border-separate border-spacing-0 [--lk-edge:inset_1px_0_0_#cbd5e1] ltr:[--lk-edge:inset_-1px_0_0_#cbd5e1]"
+          style={{ tableLayout: "fixed", width: total, fontSize: fs }}>
+          <thead>
+            <tr>
+              {cols.map((c, i) => (
+                <th
+                  key={c.key}
+                  scope="col"
+                  className={cn(
+                    "relative border-b border-e border-slate-200 bg-slate-100 text-start align-bottom font-bold leading-[1.3] text-slate-700",
+                    two ? "whitespace-normal" : "overflow-hidden text-ellipsis whitespace-nowrap",
+                  )}
+                  style={{
+                    width: Math.round(widths[i]! * zoom),
+                    fontSize: 10 * zoom,
+                    padding: `${3 * zoom}px ${5 * zoom}px`,
+                    boxShadow: [c.custom && "inset 0 -3px 0 #0b7a53", pinOn && c.pin && "var(--lk-edge)"].filter(Boolean).join(",") || undefined,
+                    ...sticky(c),
+                  }}
+                >
+                  {c.label || "—"}
+                  <span
+                    aria-hidden="true"
+                    title="اسحب لتغيير عرض العمود · نقرتان للإرجاع"
+                    onPointerDown={(e) => onResize(e, c.key, widths[i]!)}
+                    onDoubleClick={() => onAuto(c.key)}
+                    className="absolute inset-y-0 end-0 z-[1] w-2 cursor-col-resize touch-none hover:bg-[#0b7a53]/30"
+                  />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, ri) => {
+              // كالصفحة: صف الأصل رمادي، والمعتمد أخضر، والتلوين بالتناوب (المقارن الثاني والرابع) لا يغطيهما
+              const bg =
+                r.kind === "subj" ? "#f1f5f9" : r.kind === "adopted" ? "#e3f4ec" : t === "mc" && v.zebra && ri >= 2 && ri % 2 === 0 ? "#f3f6f9" : "#fff";
+              return (
+                <tr key={ri}>
+                  {r.cells.map((cell, ci) => {
+                    const c = cols[ci]!;
+                    return (
+                      <td
+                        key={c.key}
+                        className={cn(
+                          "overflow-hidden text-ellipsis whitespace-nowrap border-b border-e border-slate-100 tabular-nums",
+                          r.kind === "subj" && (c.key === "desc" || (c.key === "adp" && cell)) && "font-bold",
+                          cell === "✓" && "font-extrabold text-[#0b7a53]",
+                          cell === "—" && "text-slate-400",
+                        )}
+                        style={{ height: rowH, padding: `0 ${6 * zoom}px`, background: bg, boxShadow: pinOn && c.pin ? "var(--lk-edge)" : undefined, ...sticky(c) }}
+                      >
+                        {cell}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function LookTab({ draft, update, type }: Pick<TabProps, "draft" | "update"> & { type: ValuationType }) {
+  const [t, setT] = useState<LookTable>("sp");
+  const [screen, setScreen] = useState<LookScreen>("1440");
+  const [flash, setFlash] = useState<"copied" | "all" | null>(null);
+  const [drag, setDrag] = useState<{ key: string; w: number } | null>(null);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), 4000);
+    return () => clearTimeout(timer);
+  }, [flash]);
+
+  const v = tableLook(draft.UI, t);
+  const support = LOOK_SUPPORT[t];
+  const setUI = (fn: (l: ValuationTableLook | undefined) => ValuationTableLook) =>
+    update((next) => {
+      next.UI = fn(next.UI);
+    });
+  const setV = (patch: Partial<TableLookValues>) => {
+    setUI((l) => withTableLook(l, t, patch));
+    setFlash(null);
+  };
+  const preset = activePreset(draft.UI);
+  const { cols, rows } = lookPreview(draft, type, t);
+  const widths = cols.map((c) => (drag?.key === c.key ? drag.w : c.width));
+  const m = lookMetrics(widths, v, t, screen);
+  const allFit = m.visible === m.total;
+  const pinOk = !draft.MCO.hd;
+  const zoomSet = (z: number) => setV({ zoom: Math.min(LOOK_ZOOM_MAX, Math.max(LOOK_ZOOM_MIN, Math.round(z * 100) / 100)) });
+  const pct = Math.round(v.zoom * 100);
+  const custom = Object.entries(v.colw);
+
+  /** سحب حافة رأس العمود في المعاينة: العرض عند 100% كما يحفظه سحب الحافة في صفحة «تقييم الأصول». */
+  const onResize = (event: ReactPointerEvent<HTMLSpanElement>, key: string, width: number) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget;
+    el.setPointerCapture(event.pointerId);
+    const x0 = event.clientX;
+    const z = m.zoom;
+    const rtl = getComputedStyle(el).direction === "rtl";
+    let w = width;
+    const move = (e: PointerEvent) => {
+      const dx = (e.clientX - x0) * (rtl ? -1 : 1);
+      w = Math.round(Math.min(600, Math.max(30, width + dx / z)));
+      setDrag({ key, w });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setDrag(null);
+      if (w !== Math.round(width)) setV({ colw: { ...v.colw, [key]: w } });
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  const onAuto = (key: string) => {
+    if (!(key in v.colw)) return;
+    const next = { ...v.colw };
+    delete next[key];
+    setV({ colw: next });
+  };
+
+  const hint = allFit
+    ? v.fit && m.zoom < 1
+      ? `صغُر الجدول تلقائيًا إلى ${Math.round(m.zoom * 100)}% ليظهر كاملًا على هذه الشاشة.`
+      : "الجدول كامل يظهر بدون تمرير على هذه الشاشة."
+    : v.fit && m.fitFloor
+      ? `صغُر لأقل حجم (40%) وبقي ${m.total - m.visible} من الأعمدة يحتاج تمرير.`
+      : `ستحتاج للتمرير لرؤية ${m.total - m.visible} من الأعمدة — صغّر الحجم أو فعّل «ملاءمة عرض الشاشة».`;
 
   return (
     <div className="flex flex-col gap-3">
-      <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5">
-        <div className="min-w-0 flex-1 basis-72">
-          <h3 className="text-[15px] font-bold text-emerald-900">أسهل طريقة</h3>
-          <p className="mt-1 text-[12.5px] leading-6 text-emerald-900/80">
-            اضبط الجداول في صفحة «تقييم الأصول» كما تحب (التكبير والتصغير وعرض الأعمدة)، ثم اضغط الزر لنسخ نفس الشكل
-            هنا.
-          </p>
+      {/* شكل جاهز بضغطة */}
+      <section
+        aria-labelledby="look-pre-h"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3.5"
+      >
+        <div className="flex flex-col gap-0.5">
+          <h2 id="look-pre-h" className="m-0 text-[15px] font-extrabold">
+            شكل جاهز بضغطة
+          </h2>
+          <span className="text-[12.5px] text-slate-500">يطبَّق على الجداول الثلاثة، ثم عدّل ما تريد.</span>
         </div>
-        <Button
-          type="button"
-          className="h-10 gap-1.5 bg-emerald-600 px-4 text-[13px] font-bold hover:bg-emerald-700"
-          onClick={() => {
-            update((next) => void (next.UI = readBrowserLook()));
-            setCopied(true);
-          }}
-        >
-          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-          {copied ? "تم النسخ" : "نسخ الشكل من صفحة التقييم"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {LOOK_PRESETS.map((p) => {
+            const on = preset === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => {
+                  setUI((l) => applyPreset(l, p.id));
+                  setFlash(null);
+                }}
+                className={cn(
+                  "flex min-h-[52px] flex-col items-start gap-px rounded-xl border px-4 py-1.5 text-start transition",
+                  on ? "border-[#0b7a53] bg-[#ecfdf5] text-[#065f40]" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300",
+                )}
+              >
+                <span className="text-[14px] font-bold">{p.name}</span>
+                <span className="text-[12px] opacity-80">{p.desc}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              update((next) => void (next.UI = readBrowserLook()));
+              setFlash("copied");
+            }}
+            className="min-h-[52px] rounded-xl border border-dashed border-[#0b7a53] bg-white px-3.5 text-[13.5px] font-bold text-[#0b7a53] transition hover:bg-[#ecfdf5]"
+          >
+            {flash === "copied" ? "تم نسخ الشكل ✓" : "نسخ الشكل من صفحة التقييم"}
+          </button>
+        </div>
       </section>
 
-      <div className="grid gap-3 lg:grid-cols-3">
-        {tables.map(({ key, title }) => {
-          const z = key === "sp" ? look.spt?.z ?? 1 : key === "mc" ? look.mcz ?? 1 : look.csz ?? 1;
-          const w = widths(key);
-          return (
-            <Section key={key} title={title}>
-              <LookLine title="الحجم" help="أصغر = يظهر أعمدة أكثر">
-                <ZoomStepper
-                  title={title}
-                  value={z}
-                  onChange={(v) =>
-                    setLook((l) => {
-                      if (key === "sp") l.spt = { ...l.spt, z: v };
-                      else if (key === "mc") l.mcz = v;
-                      else l.csz = v;
-                    })
-                  }
-                />
-              </LookLine>
-              <LookLine title="ملاءمة عرض الشاشة" help="يصغر تلقائيًا ليظهر كاملًا بدون تمرير جانبي">
-                <Toggle
-                  label={`ملاءمة عرض الشاشة — ${title}`}
-                  checked={!!look.fits?.[key]}
-                  onChange={(v) => setLook((l) => void (l.fits = { ...l.fits, [key]: v }))}
-                  text={look.fits?.[key] ? "مفعّل" : "متوقف"}
-                />
-              </LookLine>
-              {key === "sp" ? (
-                <LookLine title="العناوين على سطرين" help="للعناوين الطويلة بدل قصّها">
-                  <Toggle
-                    label="العناوين على سطرين"
-                    checked={!!look.spt?.two}
-                    onChange={(v) => setLook((l) => void (l.spt = { ...l.spt, two: v }))}
-                    text={look.spt?.two ? "مفعّل" : "متوقف"}
-                  />
-                </LookLine>
-              ) : null}
-              <LookLine title="عرض الأعمدة" help={w ? `عرض مخصص لعدد ${w} من الأعمدة` : "تلقائي"}>
-                {w ? (
-                  <button
-                    type="button"
-                    aria-label={`إرجاع عرض أعمدة ${title} للتلقائي`}
-                    className="rounded-lg px-2 py-1 text-[12px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                    onClick={() => setLook((l) => void (l.colw = { ...l.colw, [key]: {} }))}
-                  >
-                    إرجاع للتلقائي
-                  </button>
-                ) : null}
-              </LookLine>
-            </Section>
-          );
-        })}
-      </div>
-      <p className="px-1 text-[12px] leading-6 text-slate-500">
-        يُطبَّق هذا الشكل عند فتح مشروع جديد، أو عند تطبيق إعداداتك على مشروع من صفحة «تقييم الأصول».
-        <button
-          type="button"
-          className="ms-2 font-semibold text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline"
-          onClick={() => update((next) => void (next.UI = lookOf({})))}
+      <div className="flex flex-wrap items-start gap-3">
+        {/* إعدادات الجدول المختار */}
+        <section
+          aria-labelledby="look-set-h"
+          className="flex min-w-0 flex-[1_1_340px] flex-col gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-[18px]"
         >
-          إرجاع الشكل الافتراضي
-        </button>
-      </p>
+          <h2 id="look-set-h" className="m-0 text-[17px] font-extrabold">
+            إعدادات الجدول
+          </h2>
+          <div role="group" aria-label="الجدول" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+            {LOOK_TABLES.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={t === id}
+                onClick={() => {
+                  setT(id);
+                  setFlash(null);
+                }}
+                className={cn(
+                  "h-[38px] rounded-[9px] border-0 text-[13.5px] transition",
+                  t === id ? "bg-white font-bold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,.1)]" : "bg-transparent font-medium text-slate-600",
+                )}
+              >
+                {LOOK_NAMES[id].short}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="look-zoom" className="text-[14px] font-bold">
+                الحجم
+              </label>
+              <span className="text-[15px] font-extrabold tabular-nums text-[#065f40]">{pct}%</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="تصغير"
+                disabled={v.zoom <= LOOK_ZOOM_MIN}
+                onClick={() => zoomSet(v.zoom - LOOK_ZOOM_STEP)}
+                className="h-9 w-9 shrink-0 rounded-[10px] border border-slate-200 bg-white text-[18px] font-bold disabled:opacity-40"
+              >
+                −
+              </button>
+              <input
+                id="look-zoom"
+                type="range"
+                min={LOOK_ZOOM_MIN * 100}
+                max={LOOK_ZOOM_MAX * 100}
+                step={LOOK_ZOOM_STEP * 100}
+                value={pct}
+                onChange={(e) => zoomSet(Number(e.target.value) / 100)}
+                className="min-w-0 flex-1 accent-[#0b7a53]"
+              />
+              <button
+                type="button"
+                aria-label="تكبير"
+                disabled={v.zoom >= LOOK_ZOOM_MAX}
+                onClick={() => zoomSet(v.zoom + LOOK_ZOOM_STEP)}
+                className="h-9 w-9 shrink-0 rounded-[10px] border border-slate-200 bg-white text-[18px] font-bold disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+            <span className="text-[12.5px] text-slate-500">
+              {v.fit ? "مع «ملاءمة عرض الشاشة» يُضبط الحجم تلقائيًا (حتى 100%)." : "أصغر = أعمدة أكثر في الشاشة"}
+            </span>
+          </div>
+
+          <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+            <legend className="mb-2 p-0 text-[14px] font-bold">ارتفاع الصفوف</legend>
+            <div className="grid grid-cols-3 gap-1.5">
+              {ROW_NAMES.map(([id, name]) => (
+                <label
+                  key={id}
+                  className={cn(
+                    "flex h-[38px] cursor-pointer items-center justify-center rounded-[10px] border text-[13.5px] font-bold transition has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#0b7a53]",
+                    v.rows === id ? "border-[#0b7a53] bg-[#ecfdf5] text-[#065f40]" : "border-slate-200 bg-white text-slate-600",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="look-rows"
+                    value={id}
+                    checked={v.rows === id}
+                    onChange={() => setV({ rows: id })}
+                    className={SR_ONLY}
+                  />
+                  {name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="flex flex-col border-t border-slate-100">
+            <LookSwitch
+              name="ملاءمة عرض الشاشة"
+              help="يصغر الجدول تلقائيًا ليظهر كاملًا بدون تمرير جانبي."
+              on={v.fit}
+              onToggle={() => setV({ fit: !v.fit })}
+            />
+            {support.two ? (
+              <LookSwitch
+                name="العناوين على سطرين"
+                help="تلتف العناوين الطويلة بدل قصّها، فتضيق الأعمدة."
+                on={v.two}
+                onToggle={() => setV({ two: !v.two })}
+              />
+            ) : null}
+            {support.zebra ? (
+              <LookSwitch
+                name="تلوين الصفوف بالتناوب"
+                help="يسهّل تتبّع الصف في الجداول العريضة."
+                on={v.zebra}
+                onToggle={() => setV({ zebra: !v.zebra })}
+              />
+            ) : null}
+            {support.pin ? (
+              <LookSwitch
+                name="تثبيت عمود اسم الأصل"
+                help={
+                  pinOk
+                    ? "عمود «الوصف» (اسم المقارن) يبقى ظاهرًا عند التمرير يمينًا ويسارًا."
+                    : "عمود «الوصف» مخفي في «أعمدة الجداول» — أظهره ليُثبَّت."
+                }
+                on={v.pin}
+                onToggle={() => setV({ pin: !v.pin })}
+              />
+            ) : null}
+            {t !== "mc" ? (
+              <p className="m-0 pt-2.5 text-[12px] leading-relaxed text-slate-500">
+                {t === "sp"
+                  ? "جدول الأصل صف واحد (الأصل الحالي) في صفحة التقييم، فلا تلوين للصفوف ولا عمود اسم يُثبَّت."
+                  : "جدول التكلفة صف واحد في صفحة التقييم وعناوينه على سطرين دائمًا، فلا تلوين ولا تثبيت."}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[14px] font-bold">عرض الأعمدة</span>
+              <span className="text-[12.5px] text-slate-500">
+                {custom.length
+                  ? custom.length === 1
+                    ? "عمود واحد بعرض مخصص"
+                    : custom.length === 2
+                      ? "عمودان بعرض مخصص"
+                      : `${custom.length} أعمدة بعرض مخصص`
+                  : "كل الأعمدة تلقائية"}
+              </span>
+            </div>
+            {custom.length ? (
+              <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                {custom.map(([key, px]) => {
+                  const name = colwName(draft, cols, t, key);
+                  return (
+                    <li key={key} data-colw={key} className="flex items-center gap-2 rounded-[10px] border border-slate-200 px-2.5 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">{name}</span>
+                      <span className="text-[13px] tabular-nums text-slate-600">{px} px</span>
+                      <button
+                        type="button"
+                        aria-label={`إرجاع عرض ${name} للتلقائي`}
+                        onClick={() => onAuto(key)}
+                        className="h-[30px] rounded-lg border-0 bg-slate-100 px-2.5 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-200"
+                      >
+                        تلقائي
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            <span className="text-[12px] leading-relaxed text-slate-500">
+              لتغيير العرض: اسحب حافة رأس العمود في المعاينة أو في صفحة «تقييم الأصول».
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setUI((l) => applyToAll(l, t));
+                setFlash("all");
+              }}
+              className="h-10 flex-[1_1_160px] rounded-[10px] border border-[#0b7a53] bg-white text-[13.5px] font-bold text-[#0b7a53] transition hover:bg-[#ecfdf5]"
+            >
+              {flash === "all" ? "طُبّق على الجداول الثلاثة ✓" : "طبّق هذا الشكل على كل الجداول"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setUI((l) => resetTable(l, t))}
+              className="h-10 flex-[1_1_120px] rounded-[10px] border border-slate-200 bg-white text-[13.5px] font-semibold text-slate-600 transition hover:bg-slate-50"
+            >
+              الشكل الافتراضي
+            </button>
+          </div>
+        </section>
+
+        {/* المعاينة */}
+        <section
+          aria-labelledby="look-pv-h"
+          className="flex min-w-0 flex-[999_1_560px] flex-col gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 sm:px-[18px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <h2 id="look-pv-h" className="m-0 text-[16px] font-extrabold">
+              معاينة — {LOOK_NAMES[t].full}
+              {t === "sp" ? <span className="font-bold text-slate-500"> لفئة «{type.name}»</span> : null}
+            </h2>
+            <label className="flex items-center gap-2 text-[13px] font-bold text-slate-600">
+              شاشة العرض
+              <select
+                value={screen}
+                onChange={(e) => setScreen(e.target.value as LookScreen)}
+                className="h-[38px] rounded-[10px] border border-slate-300 bg-white px-2 text-[13.5px] outline-none focus:border-[#0b7a53]"
+              >
+                {(Object.keys(LOOK_SCREENS) as LookScreen[]).map((s) => (
+                  <option key={s} value={s}>
+                    {LOOK_SCREENS[s].name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
+            <LookStat label="يظهر بدون تمرير" value={`${m.visible} من ${m.total}`} tone={allFit ? "ok" : "warn"} />
+            <LookStat label="حجم الخط الفعلي" value={`${m.fontPx} px`} />
+            {t === "mc" ? <LookStat label="صفوف في الشاشة" value={`≈ ${m.rowsOnScreen}`} /> : <LookStat label="ارتفاع الصف" value={`${m.rowPx} px`} />}
+          </div>
+          <p className={cn("m-0 text-[13px] font-semibold", allFit ? "text-[#065f40]" : "text-amber-800")} role="status">
+            {hint}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[12px] font-bold text-blue-700">مثال</span>
+            <span className="text-[12px] text-slate-500">
+              قيم توضيحية ثابتة بأعمدتك الظاهرة. الأرقام فوق تقريبية: محسوبة على التخطيط الافتراضي للوحات في صفحة «تقييم الأصول».
+            </span>
+          </div>
+          <LookPreview t={t} cols={cols} rows={rows} widths={widths} zoom={m.zoom} v={v} pinOk={pinOk} onResize={onResize} onAuto={onAuto} />
+        </section>
+      </div>
     </div>
   );
 }

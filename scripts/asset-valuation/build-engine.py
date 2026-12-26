@@ -584,6 +584,10 @@ s = _comp_sync_engine(s)
 from done_dirty_patch import patch_engine as _done_dirty_engine
 s = _done_dirty_engine(s)
 
+# ارتفاع الصفوف + تلوين وتثبيت وعناوين سطرين في المقارنات من «إعدادات التقييم» (table_look_patch.py)
+from table_look_patch import patch_engine as _table_look_engine
+s = _table_look_engine(s)
+
 # ---- 9. globals -> shadow root -----------------------------------------------------
 rep('document.addEventListener("keydown",e=>{\n  if(lbOpen()){', 'on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected)return;\n  if(lbOpen()){')
 rep('const tag=(e.target.tagName||"").toLowerCase();', 'const tag=((e.composedPath()[0]||e.target).tagName||"").toLowerCase();')

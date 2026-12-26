@@ -1658,7 +1658,7 @@ $("layoutReset").onclick=()=>{try{flushPersist();writeLocal();
 // ---- «إعدادات التقييم»: إعدادات المستخدم الافتراضية (القوائم والجداول والأعمدة وشكلها، بدون قيم الأصول) ----
 {const btn=$("tplBtn"),pop=$("tplPop");
  const close=()=>{pop.hidden=true;btn.setAttribute("aria-expanded",false)};
- const look=()=>({spt:{z:SPT.z,two:!!SPT.two},mcz:MCZ,csz:CZ,fits:Object.assign({},FITS),colw:structuredClone(COLW)});
+ const look=()=>Object.assign({spt:{z:SPT.z,two:!!SPT.two},mcz:MCZ,csz:CZ,fits:Object.assign({},FITS),colw:structuredClone(COLW)},__tlRead());
  const when=iso=>{try{return new Intl.DateTimeFormat(RTL?"ar":"en",{dateStyle:"medium",timeStyle:"short"}).format(new Date(iso))}catch(e){return ""}};
  const upd=()=>{const t=HOST.template,n=$("tplApplyN"),ab=pop.querySelector('[data-tp="apply"]');
    if(n)n.textContent=t?(__L("محفوظة")+(t.updatedAt?" · "+when(t.updatedAt):"")+(t.source?__L(" · من: ")+t.source:"")+__L(" — تستبدل قوائم وأعمدة هذا المشروع")):__L("لا توجد إعدادات محفوظة بعد");if(ab)ab.disabled=!t};
@@ -1836,6 +1836,46 @@ on(document,"keydown",e=>{if(__dead||!SR.host||!SR.host.isConnected||e.defaultPr
   if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&(e.key==="d"||e.key==="D"||e.code==="KeyD")){const el=e.composedPath()[0];
     if(!el||!el.matches||!el.matches(UXF)||!el.closest("td"))return;const src=uxTarget(el,"ArrowUp");if(!src||src.value===el.value)return;
     e.preventDefault();e.stopPropagation();el.value=src.value;el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));uxGo(el)}},true);
+/* table_look_patch: ارتفاع الصفوف + تلوين وتثبيت وعناوين سطرين في المقارنات */
+// من «إعدادات التقييم» عبر المتصفح: غياب المفتاح أو قيمة غير معروفة = الشكل الحالي بالضبط
+function __tlRead(){const rh=v=>v==="c"||v==="r"?v:"n";let o=null;try{o=JSON.parse(localStorage.getItem("assetReview.tableLook")||"null")}catch(e){}
+  const r=o&&o.rows&&typeof o.rows==="object"?o.rows:{},m=o&&o.mct&&typeof o.mct==="object"?o.mct:{};
+  return {rows:{sp:rh(r.sp),mc:rh(r.mc),cs:rh(r.cs)},mct:{two:m.two===true,zebra:m.zebra===true,pin:m.pin===true}}}
+const __TL=__tlRead();
+{const st=document.createElement("style");st.textContent=`
+.spt.tl-rc td input,.spt.tl-rc td .cc-cell{height:calc(28px*var(--z,1))}
+.spt.tl-rr td input,.spt.tl-rr td .cc-cell{height:calc(42px*var(--z,1))}
+.mct.tl-rc td input,.mct.tl-rc td select,.mct.tl-rc td .cc-cell{height:22px}
+.mct.tl-rr td input,.mct.tl-rr td select,.mct.tl-rr td .cc-cell{height:34px}
+.mct.tl-pin .tl-pc{position:sticky;inset-inline-start:0;z-index:3;box-shadow:inset ${RTL?1:-1}px 0 0 var(--line-2)}
+:where(.mct.tl-pin td.tl-pc){background-color:var(--surface)}
+:where(.mct.tl-zb>tbody>tr:nth-child(2n+3))>td{background-color:color-mix(in srgb,var(--surface-2) 55%,var(--surface))}
+.mct.tl-two th{white-space:normal}
+.mct textarea.tl-th{display:block;width:auto;min-width:0;max-width:none;height:auto;resize:none;overflow:hidden;font:inherit;font-size:10px;font-weight:700;line-height:1.3;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:5.1px;padding:1.86px 3.72px;text-align:inherit;outline:0}
+.mct textarea.tl-th:focus{border-color:var(--accent)}`;SR.appendChild(st)}
+// عرض مربع العنوان بسطرين: نصف الاسم أو أطول كلمة فيه
+function __tlCols(ta){const v=ta.value.trim();ta.cols=Math.max(2,Math.max(Math.ceil(v.length/2),...v.split(/\s+/).map(w=>w.length))+1)}
+function __tlTwo(t){t.classList.add("tl-two");let n=0;
+  t.tHead.querySelectorAll("input.hl-in,input[data-h]").forEach(el=>{if(el.closest(".kh")||el.dataset.hlk==="mc:n")return;
+    const ta=document.createElement("textarea");for(const a of [...el.attributes])if(!["size","value","type","inputmode","dir","style"].includes(a.name))ta.setAttribute(a.name,a.value);
+    ta.classList.add("tl-th");ta.rows=2;ta.value=el.value;__tlCols(ta);
+    // «+ عمود» يركّز خانة عنوان العمود الجديد ويحدّد نصها قبل هذا الاستبدال: ينتقل التركيز والتحديد إلى المربع
+    const fo=SR.activeElement===el,ss=el.selectionStart,se=el.selectionEnd,sd=el.selectionDirection;el.replaceWith(ta);
+    if(fo){ta.focus({preventScroll:true});try{ta.setSelectionRange(ss??0,se??ss??0,sd||"none")}catch(e){}}n++});
+  if(n&&typeof refitSoon==="function")refitSoon("mc")}
+function __tlPin(t){const head=t.tHead&&t.tHead.rows[0],th=__TL.mct.pin&&head?head.querySelector('th[data-mk="desc"]'):null;
+  t.classList.toggle("tl-pin",!!th);if(!th)return;const i=th.cellIndex,n=head.cells.length;th.classList.add("tl-pc");
+  [...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===n&&r.cells[i])r.cells[i].classList.add("tl-pc")}))}
+function __tlApply(){if(__dead)return;
+  const sb=$("specs"),sp=sb?sb.querySelector(":scope>table.spt"):null,mb=$("mcBox"),mc=mb?mb.querySelector("table.mct"):null,cb=$("cstBox"),cs=cb?cb.querySelector("table.cst"):null;
+  const rh=(t,v)=>{if(!t)return;t.classList.toggle("tl-rc",v==="c");t.classList.toggle("tl-rr",v==="r")};
+  rh(sp,__TL.rows.sp);rh(mc,__TL.rows.mc);rh(cs,__TL.rows.cs);
+  if(mc){mc.classList.toggle("tl-zb",__TL.mct.zebra);__tlPin(mc);if(__TL.mct.two&&!mc.classList.contains("tl-two"))__tlTwo(mc)}}
+// الجداول تُبنى من جديد بـ innerHTML: يُعاد التطبيق بعد كل بناء
+{const mo=new MutationObserver(()=>{try{__tlApply()}catch(e){}});["specs","mcBox","cstBox"].forEach(id=>{const el=$(id);if(el)mo.observe(el,{childList:true})});try{__tlApply()}catch(e){}
+ // مربع العنوان: «Enter» ينهي التعديل، ولا أسطر جديدة عند اللصق (قبل معالجات الصفحة)
+ on(SR.host,"keydown",e=>{const t=e.composedPath()[0];if(t&&t.classList&&t.classList.contains("tl-th")&&e.key==="Enter"){e.preventDefault();t.blur()}},true);
+ on(SR.host,"input",e=>{const t=e.composedPath()[0];if(!t||!t.classList||!t.classList.contains("tl-th"))return;if(/\n/.test(t.value))t.value=t.value.replace(/\s*\n\s*/g," ");__tlCols(t)},true)}
 function destroy(){if(__dead)return;__dead=true;
   try{flushPersist();writeLocal()}catch(e){}
   try{const st=JSON.stringify(setObj());clearTimeout(setT);if(st!==lastSet)HOST.saveSettings(JSON.parse(st)).catch(()=>{})}catch(e){}
