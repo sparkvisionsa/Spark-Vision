@@ -2,12 +2,22 @@
  * إضافة صور «تقييم الأصول» إلى «صور حسابات القيمة» (‎project.valuationAccountingWorkspace‎) — نفس الصور التي
  * تظهر في «حسابات القيمة» بالتقرير النهائي وفي قوالب Word وPowerPoint.
  *
- * صور كل أصل تحمل معرّفًا ثابت البداية (‎avr-<assetId>-‎) فتُستبدل عند إعادة التوليد في مكانها نفسه من
- * ترتيب التقرير. الحفظ عبر ‎attachmentKnownIds‎ فلا يمس صورًا أضافها مستخدم آخر في الوقت نفسه.
+ * صور كل أصل تحمل معرّفًا ثابت البداية (‎avr-<assetId>-‎) فتُستبدل عند إعادة التوليد. إنشاء صور كل الأصول
+ * (‎order.everyAsset‎) يرتّب كل الصور المولّدة حسب «ترتيب الأساليب»، وإعادة إنشاء أصل أو مجلد تضع صوره الجديدة
+ * مكان صوره القديمة (‎mv-asset-report-image-order.ts‎).
+ * الحفظ عبر ‎attachmentKnownIds‎ فلا يمس صورًا أضافها مستخدم آخر في الوقت نفسه.
  */
 import { attachmentKnownIds } from "@/lib/mv-attachment-uploads";
 import { fetchAttachmentSnapshot } from "@/lib/mv-attachment-sync";
 import type { AssetReportMethod } from "./asset-valuation/asset-valuation-engine";
+import {
+  ASSET_REPORT_SOURCE_PREFIX,
+  assetReportImageOwners,
+  isAssetReportImage,
+  isAssetReportSourceId,
+  placeAssetReportImages,
+  placeAssetReportImagesByAsset,
+} from "./mv-asset-report-image-order";
 import { uploadProjectFileAndReturnId } from "./mv-project-gridfs-upload";
 import {
   emptyValuationAccountingStore,
@@ -20,10 +30,8 @@ import {
   type MvValuationAccountingStore,
 } from "./mv-valuation-accounting-store";
 
-export const ASSET_REPORT_SOURCE_PREFIX = "asset-valuation-";
+export { ASSET_REPORT_SOURCE_PREFIX, isAssetReportSourceId };
 const imagePrefix = (assetId: string) => `avr-${assetId}-`;
-
-export const isAssetReportSourceId = (id: string) => id.startsWith(ASSET_REPORT_SOURCE_PREFIX);
 
 export interface AssetReportImageFile {
   assetId: string;
@@ -105,6 +113,7 @@ export async function publishAssetReportImages({
   labels,
   onProgress,
   replaceAllAssetReportImages = false,
+  order,
 }: {
   projectId: string;
   files: AssetReportImageFile[];
@@ -113,6 +122,11 @@ export async function publishAssetReportImages({
   onProgress?: (done: number, total: number) => void;
   /** يُستخدم عند إنشاء الملخص وصور التفاصيل المجمّعة لمنع بقاء صور مولّدة قديمة بجانبها. */
   replaceAllAssetReportImages?: boolean;
+  /**
+   * «ترتيب الأساليب»: الأسلوب الأول، والأصول بترتيبها في القائمة. ‎everyAsset‎ (صور كل الأصول) يرتّب كل الصور
+   * المولّدة؛ وإلا تأخذ صور الأصل مكان صوره القديمة وتحمل علامة الترتيب.
+   */
+  order?: { first: AssetReportMethod; assetIds: string[]; everyAsset: boolean };
 }): Promise<MvValuationAccountingStore> {
   const stamp = Date.now().toString(36);
   const uploaded: MvValuationAccountingImage[] = [];
@@ -161,42 +175,16 @@ export async function publishAssetReportImages({
   const current = await loadAccountingStore(projectId);
   const known = attachmentKnownIds(current);
   const replace = new Set(replaceAssetIds);
-  const isGenerated = (image: MvValuationAccountingImage) =>
-    isAssetReportSourceId(image.sourceId) || image.id.startsWith("avr-") || image.id.startsWith("avrg-");
-  const ownersOf = (image: MvValuationAccountingImage) => {
-    if (image.assetValuationAssetIds?.length) return image.assetValuationAssetIds;
-    const owner = replaceAssetIds.find((id) => image.id.startsWith(imagePrefix(id)));
-    return owner ? [owner] : [];
-  };
   const shouldReplace = (image: MvValuationAccountingImage) =>
-    replaceAllAssetReportImages ? isGenerated(image) : ownersOf(image).some((id) => replace.has(id));
+    replaceAllAssetReportImages
+      ? isAssetReportImage(image)
+      : assetReportImageOwners(image, replaceAssetIds).some((id) => replace.has(id));
   // إزالة فقط ولا صور لهذه الأصول: لا حاجة للحفظ
   if (!uploaded.length && !current.images.some(shouldReplace)) return current;
 
-  // الصور الجديدة تأخذ مكان صور الأصل القديمة في الترتيب؛ أصل بلا صور سابقة يُضاف في النهاية
-  const byAsset = new Map<string, MvValuationAccountingImage[]>();
-  for (const image of uploaded) {
-    const owner = image.assetValuationAssetIds?.[0] ?? replaceAssetIds.find((id) => image.id.startsWith(imagePrefix(id)));
-    if (!owner) continue;
-    byAsset.set(owner, [...(byAsset.get(owner) ?? []), image]);
-  }
-  const images: MvValuationAccountingImage[] = [];
-  const placed = new Set<string>();
-  for (const image of current.images) {
-    const owners = ownersOf(image);
-    const owner = owners[0] ?? null;
-    if (!shouldReplace(image)) {
-      images.push(image);
-      continue;
-    }
-    if (owner && !placed.has(owner)) {
-      placed.add(owner);
-      images.push(...(byAsset.get(owner) ?? []));
-    }
-  }
-  for (const id of replaceAssetIds) {
-    if (!placed.has(id)) images.push(...(byAsset.get(id) ?? []));
-  }
+  const images = order?.everyAsset
+    ? placeAssetReportImages(current.images, uploaded, { replaced: shouldReplace, first: order.first, assetIds: order.assetIds })
+    : placeAssetReportImagesByAsset(current.images, uploaded, { replaced: shouldReplace, replaceAssetIds, first: order?.first });
 
   // مصدر لكل أسلوب في «إجراءات التقييم» يجمع صوره (يُحذف إن لم تبقَ له صور)
   const sources: MvValuationAccountingSourceFile[] = current.sources.filter(

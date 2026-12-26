@@ -29,22 +29,25 @@ import {
   REPORT_FALLBACK_FONT_STACK,
   REPORT_FONT_STACK,
   approachesFor,
+  approachSequence,
   buildAggregateReportImages,
   buildAssetPages,
   createMeasureHost,
   DEFAULT_HEADER_COLOR,
   defaultReportImageOptions,
   densityOf,
+  detailSequence,
   groupColumnsByLabel,
   isHexColor,
   loadEmbeddedFontCss,
+  mergeReportImageOptions,
   REPORT_IMAGE_DENSITY,
   REPORT_IMAGE_LIMITS,
-  sanitizeReportImageOptions,
   pageToPngBlob,
   thumbnailDataUrl,
   type RenderContext,
   type ReportImageApproach,
+  type ReportImageApproachOrder,
   type ReportImageDensity,
   type ReportImageMode,
   type ReportImageOptions,
@@ -82,18 +85,6 @@ function readPrefs(): { options: ReportImageOptions | null; scope: Scope } {
   } catch {
     return { options: null, scope: "all" };
   }
-}
-
-function mergeOptions(base: ReportImageOptions, saved: ReportImageOptions | null): ReportImageOptions {
-  if (!saved) return base;
-  return sanitizeReportImageOptions({
-    ...base,
-    ...saved,
-    show: { ...base.show, ...(saved.show ?? {}) },
-    hideSpec: Array.isArray(saved.hideSpec) ? saved.hideSpec : base.hideSpec,
-    hideMarket: Array.isArray(saved.hideMarket) ? saved.hideMarket : base.hideMarket,
-    hideCost: Array.isArray(saved.hideCost) ? saved.hideCost : base.hideCost,
-  });
 }
 
 /** ألوان جاهزة لرأس الجداول؛ الأول هو الافتراضي. */
@@ -386,7 +377,7 @@ export default function MvAssetReportImageDialog({
     const prefs = readPrefs();
     setModel(m);
     setScope(prefs.scope);
-    setOptions(mergeOptions(defaultReportImageOptions(m), prefs.options));
+    setOptions(mergeReportImageOptions(defaultReportImageOptions(m), prefs.options));
     setResult(null);
     setPreviewIdx(0);
     setSettingsCollapsed(false);
@@ -548,8 +539,8 @@ export default function MvAssetReportImageDialog({
     if (!ctx) return;
     const pages = o.mode === "combined"
       ? buildAggregateReportImages(targets, ctx, o, host, photos)
-      : approachesFor(previewAsset!, o.approach).flatMap((m) =>
-          buildAssetPages(previewAsset!, m, ctx, o, host),
+      : detailSequence([previewAsset!], o.approach, o.approachOrder).flatMap(({ method }) =>
+          buildAssetPages(previewAsset!, method, ctx, o, host),
         );
     const avail = Math.max(240, box.clientWidth - 2);
     for (const page of pages) {
@@ -659,28 +650,28 @@ export default function MvAssetReportImageDialog({
       onStep(targets.length, targets.length);
       return files;
     }
+    // كل أصول الأسلوب الأول ثم الثاني (حسب «ترتيب الأساليب»)
+    const sequence = detailSequence(targets, options.approach, options.approachOrder);
     let done = 0;
-    for (const asset of targets) {
+    for (const { asset, method } of sequence) {
       const photo = options.show.photo ? await ensurePhoto(asset.id) : null;
       const ctx = ctxFor(photo)!;
-      for (const method of approachesFor(asset, options.approach)) {
-        const pages = buildAssetPages(asset, method, ctx, options, host);
-        for (const page of pages) {
-          files.push({
-            assetId: asset.id,
-            assetName: asset.name,
-            method,
-            kind: "asset",
-            orientation: page.orientation,
-            index: page.index,
-            count: page.count,
-            blob: await pageToPngBlob(page.el, font ?? null, 3),
-          });
-        }
-        host.replaceChildren();
+      const pages = buildAssetPages(asset, method, ctx, options, host);
+      for (const page of pages) {
+        files.push({
+          assetId: asset.id,
+          assetName: asset.name,
+          method,
+          kind: "asset",
+          orientation: page.orientation,
+          index: page.index,
+          count: page.count,
+          blob: await pageToPngBlob(page.el, font ?? null, 3),
+        });
       }
+      host.replaceChildren();
       done += 1;
-      onStep(done, targets.length);
+      onStep(done, sequence.length);
     }
     return files;
   };
@@ -705,6 +696,12 @@ export default function MvAssetReportImageDialog({
           page: (i, n) => L(`صفحة ${i} من ${n}`, `page ${i} of ${n}`),
         },
         replaceAllAssetReportImages: options.mode === "combined",
+        order: {
+          first: approachSequence(options.approachOrder)[0]!,
+          assetIds: source?.all() ?? targets.map((a) => a.id),
+          // صور كل الأصول (المجمّع، أو اختيار يشمل كل الأصول) تُرتَّب كلها؛ أصل أو مجلد يبقى في مكانه
+          everyAsset: options.mode === "combined" || (source?.all() ?? []).every((id) => ids.includes(id)),
+        },
         onProgress: (d, t) => setBusy({ text: L("جارٍ إضافتها إلى التقرير", "Adding to the report"), done: d, total: t }),
       });
       setCounts(assetReportImageCounts(store));
@@ -772,7 +769,7 @@ export default function MvAssetReportImageDialog({
       }
       const photo = options.show.photo ? await ensurePhoto(previewAsset!.id) : null;
       const ctx = ctxFor(photo)!;
-      for (const method of approachesFor(previewAsset!, options.approach)) {
+      for (const { method } of detailSequence([previewAsset!], options.approach, options.approachOrder)) {
         const pages = buildAssetPages(previewAsset!, method, ctx, options, host);
         for (const page of pages) {
           const blob = await pageToPngBlob(page.el, font ?? null, 3);
@@ -883,6 +880,24 @@ export default function MvAssetReportImageDialog({
               ) : null}
             </Group>
 
+            <Group
+              title={L("ترتيب الأساليب", "Approach order")}
+              hint={L(
+                "صور الأسلوب الأول لكل الأصول، ثم الثاني. يتطبّق عند إنشاء صور كل الأصول.",
+                "Images of the first approach for all assets, then the second. Applied when you create images for all assets.",
+              )}
+            >
+              <Segmented<ReportImageApproachOrder>
+                label={L("ترتيب الأساليب", "Approach order")}
+                value={options.approachOrder}
+                onChange={(approachOrder) => set({ approachOrder })}
+                options={[
+                  { value: "costFirst", label: L("التكلفة أولًا", "Cost first") },
+                  { value: "marketFirst", label: L("السوق أولًا", "Market first") },
+                ]}
+              />
+            </Group>
+
             {options.mode === "perAsset" ? (
               <Group title={L("أسلوب التقييم في الصورة", "Approach shown")}>
                 <Segmented<ReportImageApproach> label={L("الأسلوب", "Approach")} value={options.approach} onChange={(v) => set({ approach: v })} options={approachOptions} />
@@ -931,33 +946,57 @@ export default function MvAssetReportImageDialog({
               </div>
             </Group>
 
-            {options.mode === "combined" && usesMarket ? (
+            {options.mode === "combined" && (usesMarket || usesCost) ? (
               <Group
-                title={L("إعدادات صفوف المقارنات", "Comparison row settings")}
-                hint={L(
-                  "الخيار الأول يعرض جدول بيانات أصل مستقلًا من صف واحد فوق المقارنات. الخيار الثاني يعرض صف «الأصل» داخل جدول المقارنات نفسه.",
-                  "The first option adds a separate one-row asset-data table above comparables. The second adds the subject row inside the comparables table.",
-                )}
+                title={
+                  usesMarket && usesCost
+                    ? L("إعدادات صفوف الجداول", "Table row settings")
+                    : usesMarket
+                      ? L("إعدادات صفوف المقارنات", "Comparison row settings")
+                      : L("إعدادات جدول التكلفة", "Cost table settings")
+                }
+                hint={
+                  usesMarket
+                    ? L(
+                        "الخيار الأول يعرض جدول بيانات أصل مستقلًا من صف واحد فوق المقارنات. الخيار الثاني يعرض صف «الأصل» داخل جدول المقارنات نفسه.",
+                        "The first option adds a separate one-row asset-data table above comparables. The second adds the subject row inside the comparables table.",
+                      )
+                    : L("يعرض بيانات الأصل في جدول من صف واحد فوق جدول التكلفة.", "Shows the asset data in a one-row table above the cost table.")
+                }
               >
                 <div className="space-y-1">
-                  <Tick
-                    label={L("إظهار جدول بيانات الأصل فوق المقارنات", "Show asset-data table above comparables")}
-                    checked={options.show.assetReference}
-                    disabled={!options.show.table}
-                    onChange={(v) => set({ show: { ...options.show, assetReference: v } })}
-                  />
-                  <Tick
-                    label={L("إظهار صف «الأصل» كأول صف داخل جدول المقارنات", "Show subject as the first comparables row")}
-                    checked={options.show.subjectRow}
-                    disabled={!options.show.table}
-                    onChange={(v) => set({ show: { ...options.show, subjectRow: v } })}
-                  />
-                  <Tick
-                    label={L("إظهار علامة المقارن المعتمد ✓", "Show adopted comparable checkmark ✓")}
-                    checked={options.show.adoptedMark}
-                    disabled={!options.show.table}
-                    onChange={(v) => set({ show: { ...options.show, adoptedMark: v } })}
-                  />
+                  {usesMarket ? (
+                    <Tick
+                      label={L("إظهار جدول بيانات الأصل فوق المقارنات", "Show asset-data table above comparables")}
+                      checked={options.show.assetReference}
+                      disabled={!options.show.table}
+                      onChange={(v) => set({ show: { ...options.show, assetReference: v } })}
+                    />
+                  ) : null}
+                  {usesCost ? (
+                    <Tick
+                      label={L("بيانات الأصل فوق جدول التكلفة", "Asset data above the cost table")}
+                      checked={options.show.costAssetData}
+                      disabled={!options.show.table}
+                      onChange={(v) => set({ show: { ...options.show, costAssetData: v } })}
+                    />
+                  ) : null}
+                  {usesMarket ? (
+                    <>
+                      <Tick
+                        label={L("إظهار صف «الأصل» كأول صف داخل جدول المقارنات", "Show subject as the first comparables row")}
+                        checked={options.show.subjectRow}
+                        disabled={!options.show.table}
+                        onChange={(v) => set({ show: { ...options.show, subjectRow: v } })}
+                      />
+                      <Tick
+                        label={L("إظهار علامة المقارن المعتمد ✓", "Show adopted comparable checkmark ✓")}
+                        checked={options.show.adoptedMark}
+                        disabled={!options.show.table}
+                        onChange={(v) => set({ show: { ...options.show, adoptedMark: v } })}
+                      />
+                    </>
+                  ) : null}
                 </div>
               </Group>
             ) : null}

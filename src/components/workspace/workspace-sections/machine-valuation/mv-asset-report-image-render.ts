@@ -21,6 +21,8 @@ export type ReportImageMode = "combined" | "perAsset";
 /** smart: عرض كل عمود يُحسب من قياس نصوصه وأرقامه فعلًا (لا تنكسر القيم داخل الكلمة). */
 export type ReportImageColumnSizing = "smart" | "balanced" | "content";
 export type ReportImagePctPlacement = "below" | "column";
+/** ترتيب صور الأساليب في التقرير: كل صور الأسلوب الأول لكل الأصول، ثم الأسلوب الثاني. */
+export type ReportImageApproachOrder = "costFirst" | "marketFirst";
 
 export const DEFAULT_HEADER_COLOR = "#0C447C";
 
@@ -59,6 +61,7 @@ export function sanitizeReportImageOptions(o: ReportImageOptions): ReportImageOp
   return {
     ...o,
     columnSizing: o.columnSizing === "balanced" || o.columnSizing === "content" ? o.columnSizing : "smart",
+    approachOrder: o.approachOrder === "marketFirst" ? "marketFirst" : "costFirst",
     pctPlacement: o.pctPlacement === "column" ? "column" : "below",
     headerColor: isHexColor(o.headerColor) ? o.headerColor : DEFAULT_HEADER_COLOR,
     zebra: o.zebra !== false,
@@ -92,6 +95,8 @@ export interface ReportImageOptions {
   orientation: ReportImageOrientation;
   textSize: ReportImageTextSize;
   approach: ReportImageApproach;
+  /** أي الأسلوبين تأتي صوره أولًا في التقرير. */
+  approachOrder: ReportImageApproachOrder;
   title: string;
   /** مقياس الخطوط والمسافات داخل الجداول فقط. */
   tableScale: number;
@@ -126,6 +131,8 @@ export interface ReportImageOptions {
     photo: boolean;
     /** جدول بيانات الأصل المستقل (صف واحد) أعلى جدول المقارنات في الوضع المجمّع. */
     assetReference: boolean;
+    /** جدول بيانات الأصل فوق جدول التكلفة في الوضع المجمّع. */
+    costAssetData: boolean;
     /** صف بيانات الأصل المرجعي داخل جدول المقارنات. */
     subjectRow: boolean;
     /** علامة وتظليل المقارن المعتمد داخل جدول المقارنات. */
@@ -154,6 +161,7 @@ export function defaultReportImageOptions(model?: AssetReportModel | null): Repo
     orientation: "landscape",
     textSize: "large",
     approach: "auto",
+    approachOrder: "costFirst",
     title: "",
     tableScale: 100,
     tableWidthPercent: 100,
@@ -170,6 +178,7 @@ export function defaultReportImageOptions(model?: AssetReportModel | null): Repo
       assetName: true,
       photo: false,
       assetReference: true,
+      costAssetData: false,
       subjectRow: true,
       adoptedMark: false,
       folder: false,
@@ -194,6 +203,19 @@ export function defaultReportImageOptions(model?: AssetReportModel | null): Repo
   };
 }
 
+/** يدمج الاختيارات المحفوظة مع الافتراضية: ما لم يُحفظ (اختيار أُضيف بعد الحفظ) يأخذ قيمته الافتراضية. */
+export function mergeReportImageOptions(base: ReportImageOptions, saved: ReportImageOptions | null): ReportImageOptions {
+  if (!saved) return base;
+  return sanitizeReportImageOptions({
+    ...base,
+    ...saved,
+    show: { ...base.show, ...(saved.show ?? {}) },
+    hideSpec: Array.isArray(saved.hideSpec) ? saved.hideSpec : base.hideSpec,
+    hideMarket: Array.isArray(saved.hideMarket) ? saved.hideMarket : base.hideMarket,
+    hideCost: Array.isArray(saved.hideCost) ? saved.hideCost : base.hideCost,
+  });
+}
+
 type ResolvedLayout = { orientation: Exclude<ReportImageOrientation, "auto">; textSize: ReportImageTextSize };
 
 /** عرض الصفحة بالبكسل: أعرض = نص أصغر في التقرير وصفوف أكثر في الصفحة. */
@@ -212,6 +234,24 @@ export function approachesFor(asset: AssetReportAsset, approach: ReportImageAppr
     return out.length ? out : [asset.method];
   }
   return [approach];
+}
+
+/** الأسلوبان بالترتيب المختار للتقرير. */
+export const approachSequence = (order: ReportImageApproachOrder): AssetReportMethod[] =>
+  order === "marketFirst" ? ["market", "cost"] : ["cost", "market"];
+
+/**
+ * صور التفاصيل بترتيب التقرير: كل أصول الأسلوب الأول ثم كل أصول الثاني،
+ * والأصول داخل كل مجموعة بترتيبها في القائمة.
+ */
+export function detailSequence<A extends AssetReportAsset>(
+  assets: A[],
+  approach: ReportImageApproach,
+  order: ReportImageApproachOrder,
+): Array<{ asset: A; method: AssetReportMethod }> {
+  return approachSequence(order).flatMap((method) =>
+    assets.filter((asset) => approachesFor(asset, approach).includes(method)).map((asset) => ({ asset, method })),
+  );
 }
 
 export interface RenderContext {
@@ -361,6 +401,12 @@ function sheetCss(font: string, dir: "rtl" | "ltr") {
 .rp .cmp .sum.pos{color:#166534;font-weight:700}
 .rp .cmp .sum.neg{color:#991b1b;font-weight:700}
 .rp .cmp td.af{font-weight:700;color:${INK}}
+.rp .cmp tbody tr td.ano{background:#fff !important;font-weight:700;color:${INK};border-inline-end:1px solid #e3e9ef}
+.rp .cost-ano{display:flex;align-items:stretch;gap:max(2px,calc(var(--rp-gap) * .6))}
+.rp .cost-ano .cost-bands{flex:1;min-width:0}
+.rp .ano-col{flex:none;display:flex;flex-direction:column;min-width:calc(64px * var(--rp-table-scale));border:1px solid #cfd8e1;border-radius:10px;overflow:hidden;text-align:center}
+.rp .ano-col .ano-h{background:var(--rp-accent);color:var(--rp-accent-ink);font-weight:600;font-size:calc(12.5px * var(--rp-table-scale));line-height:max(1.05,calc(var(--rp-lh) - .15));padding:var(--rp-pad-y) var(--rp-pad-x)}
+.rp .ano-col .ano-v{flex:1;display:flex;align-items:center;justify-content:center;font-weight:700;color:${INK};font-size:calc(14px * var(--rp-table-scale));padding:var(--rp-pad-y) var(--rp-pad-x);border-top:1px solid #e3e9ef}
 .rp .ok{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#059669;color:#fff;font-size:11px;font-weight:700;margin-inline-start:4px}
 .rp .sm{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .rp .sm div{border:1px solid #dbe3ea;border-radius:9px;padding:5px 12px;font-size:12.5px;color:#334155;background:#f8fafc}
@@ -578,6 +624,7 @@ function specBlock(
   perRow: number,
   singleRow = false,
   skip: SpecSkip = {},
+  assetNumber: string | null = null,
 ): Block | null {
   const cols = specColumns(asset, o, skip);
   const cells = cols.map((c) => ({
@@ -594,7 +641,10 @@ function specBlock(
     });
   }
   if (o.mode === "combined") {
-    cells.unshift({ label: ctx.L("الأصل", "Asset"), value: asset.name || DASH, td: "name" });
+    cells.unshift(
+      { label: ctx.L("رقم الأصل", "Asset no."), value: assetNumber ?? DASH, td: "n" },
+      { label: ctx.L("اسم الأصل", "Asset name"), value: asset.name || DASH, td: "name" },
+    );
   }
   if (!cells.length) return null;
   const units = Math.max(1, Math.ceil(cells.length / perRow));
@@ -626,7 +676,7 @@ function specBlock(
   };
 }
 
-function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOptions): Block {
+function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOptions, assetNumber: string | null = null): Block {
   const H = ctx.model.headers;
   const hide = new Set(o.hideMarket);
   const mk = asset.market;
@@ -664,6 +714,7 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
         cg.append(pc);
       }
     };
+    if (assetNumber != null) add(ctx.L("رقم الأصل", "Asset no."), 64);
     add(H.n, 58);
     if (showDesc) add(H.desc, null);
     if (showPrice) add(H.price, 96);
@@ -751,6 +802,12 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
     // يمكن إخفاء صف الأصل المرجعي مستقلًا عن صف تعريف الأصل أعلى الجدول.
     if (o.show.subjectRow) tbody.append(subjectRow());
     for (let i = from; i < to; i += 1) tbody.append(compRow(i));
+    // «رقم الأصل»: خلية واحدة مدمجة على كل صفوف الجدول في هذه الصفحة
+    if (assetNumber != null && tbody.firstElementChild) {
+      const cell = h("td", "n ano", num(assetNumber)) as HTMLTableCellElement;
+      cell.rowSpan = tbody.children.length;
+      tbody.firstElementChild.prepend(cell);
+    }
     table.append(cg, h("thead", null, ...rows), tbody);
     el.append(table);
     return el;
@@ -762,7 +819,15 @@ function compBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
   };
 }
 
-function costBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOptions, perRow: number): Block {
+function costBlock(
+  ctx: RenderContext,
+  asset: AssetReportAsset,
+  o: ReportImageOptions,
+  perRow: number,
+  assetNumber: string | null = null,
+  /** كل الأعمدة في صف واحد (مع «احتواء» إن بقي الخط مقروءًا)، وإلا الشرائح المعتادة. */
+  single = false,
+): Block {
   const cols = asset.cost.cols.filter((c) => !o.hideCost.includes(c.id));
   const title = ctx.L("جدول أسلوب التكلفة", "Cost approach table");
   if (!asset.cost.has || !cols.length) {
@@ -804,10 +869,21 @@ function costBlock(ctx: RenderContext, asset: AssetReportAsset, o: ReportImageOp
       td: [fin ? "fin" : "", c.manual ? "ov" : "", txt === DASH ? "m" : ""].filter(Boolean).join(" ") || undefined,
     };
   });
-  const units = Math.max(1, Math.ceil(cells.length / perRow));
+  // «رقم الأصل» (المجمّع): أول خلية إن كان الجدول شريحة واحدة، وإلا عمود جانبي واحد بطول الشرائح
+  const numberLabel = ctx.L("رقم الأصل", "Asset no.");
+  const numberFirst = assetNumber != null && (single || cells.length + 1 <= perRow);
+  if (numberFirst) cells.unshift({ label: numberLabel, value: num(assetNumber), th: undefined, td: "n" });
+  const numberSide = assetNumber != null && !numberFirst;
+  const rowSize = single ? cells.length : perRow;
+  const units = Math.max(1, Math.ceil(cells.length / rowSize));
   const buildRange = (from: number, to: number, cont: boolean) => {
     const el = section(title, cont && o.mode === "perAsset" ? ctx.L("(تابع)", "(continued)") : null);
-    bands(cells.slice(from * perRow, to * perRow), perRow, o.columnSizing !== "smart").forEach((b) => el.append(b));
+    const list = bands(cells.slice(from * rowSize, to * rowSize), rowSize, o.columnSizing !== "smart");
+    list.forEach((b) => b.classList.add("cost-data", ...(single ? ["cost-single"] : [])));
+    if (numberSide) {
+      const stack = h("div", "cost-bands", ...list);
+      el.append(h("div", "cost-ano", h("div", "ano-col", h("div", "ano-h", numberLabel), h("div", "ano-v", num(assetNumber!))), stack));
+    } else list.forEach((b) => el.append(b));
     return el;
   };
   return { build: () => buildRange(0, units, false), units, buildRange };
@@ -1131,6 +1207,13 @@ function fitTables(page: HTMLElement) {
     smartFitPage(page);
     return;
   }
+  // جدول التكلفة في صف واحد يُضبط بالعرض الذكي في كل الأوضاع: أعمدة أضيق ونص يلتف داخل الخلية.
+  const pageScale = parseFloat(page.style.getPropertyValue("--rp-table-scale")) || 1;
+  const widthPct = (parseFloat(page.style.getPropertyValue("--rp-table-width")) || 100) / 100;
+  page.querySelectorAll<HTMLTableElement>("table.cost-single").forEach((table) => {
+    const box = table.parentElement;
+    if (box) smartFitTable(table, box.clientWidth * widthPct, pageScale, page.classList.contains("contain-values"));
+  });
   let extraWidth = 0;
   page.querySelectorAll<HTMLElement>("table.cmp,table.all").forEach((table) => {
     const box = table.parentElement;
@@ -1196,9 +1279,9 @@ export function buildAggregateReportImages(
     assets.flatMap((asset) => specColumns(asset, o, skip).map((col) => ({ key: col.id, label: col.label }))),
   );
   const table = h("table", "all");
-  const head = h("tr", null, h("th", null, "#"));
+  const head = h("tr", null, h("th", null, ctx.L("رقم الأصل", "Asset no.")));
   if (o.show.photo) head.append(h("th", null, ctx.L("الصورة", "Photo")));
-  if (o.show.assetName) head.append(h("th", null, ctx.L("الأصل", "Asset")));
+  if (o.show.assetName) head.append(h("th", null, ctx.L("اسم الأصل", "Asset name")));
   if (o.show.folder) head.append(h("th", null, ctx.L("المجلد", "Folder")));
   if (o.show.category) head.append(h("th", null, ctx.L("الفئة", "Category")));
   if (o.show.assetType) head.append(h("th", null, ctx.L("نوع الأصل", "Asset type")));
@@ -1265,24 +1348,24 @@ export function buildAggregateReportImages(
     el: assetPage,
   });
 
-  // صور التفاصيل: لكل أصل أسلوبه المعتمد، مع تقسيم تلقائي يحافظ على وضوح الصفوف والجداول.
-  for (const asset of assets) {
-    for (const method of approachesFor(asset, o.approach)) {
-      const pages = buildAssetPages(asset, method, { ...ctx, photo: o.show.photo ? photos[asset.id] ?? null : null }, o, host);
-      pages.forEach((page) => {
-        const label = method === "market" ? ctx.L("تفاصيل أسلوب السوق", "Market approach details") : ctx.L("تفاصيل أسلوب التكلفة", "Cost approach details");
-        out.push({
-          kind: method === "market" ? "comparisons" : "cost",
-          assetIds: [asset.id],
-          method,
-          orientation: page.orientation,
-          index: page.index,
-          count: page.count,
-          displayName: `${asset.name} — ${label}`,
-          el: page.el,
-        });
+  // صور التفاصيل: كل أصول الأسلوب الأول ثم الثاني (حسب «ترتيب الأساليب»)، مع تقسيم تلقائي يحافظ على وضوح الصفوف والجداول.
+  // رقم الأصل في جداول التفاصيل = رقمه في جدول الملخص أعلاه
+  const numberOf = new Map(assets.map((asset, index) => [asset.id, index + 1] as const));
+  for (const { asset, method } of detailSequence(assets, o.approach, o.approachOrder)) {
+    const pages = buildAssetPages(asset, method, { ...ctx, photo: o.show.photo ? photos[asset.id] ?? null : null }, o, host, numberOf.get(asset.id));
+    pages.forEach((page) => {
+      const label = method === "market" ? ctx.L("تفاصيل أسلوب السوق", "Market approach details") : ctx.L("تفاصيل أسلوب التكلفة", "Cost approach details");
+      out.push({
+        kind: method === "market" ? "comparisons" : "cost",
+        assetIds: [asset.id],
+        method,
+        orientation: page.orientation,
+        index: page.index,
+        count: page.count,
+        displayName: `${asset.name} — ${label}`,
+        el: page.el,
       });
-    }
+    });
   }
 
   return out;
@@ -1295,27 +1378,59 @@ export function buildAssetPages(
   ctx: RenderContext,
   o: ReportImageOptions,
   host: HTMLElement,
+  /** رقم الأصل في جدول الملخص (الوضع المجمّع)؛ بدونه يُستخدم ترتيبه في قائمة الأصول. */
+  assetNo?: number,
 ): ReportPage[] {
-  if (o.orientation !== "auto") return buildSheetFor(asset, method, ctx, o, host, { orientation: o.orientation, textSize: o.textSize });
+  if (o.orientation !== "auto") return buildSheetFor(asset, method, ctx, o, host, { orientation: o.orientation, textSize: o.textSize }, assetNo);
   // «تلقائي»: نفضّل الطولي ما دام الجدول مقروءًا؛ وإلا نستخدم العرضي ثم نوزّع الصفوف حسب الارتفاع.
-  const portrait = buildSheetFor(asset, method, ctx, o, host, { orientation: "portrait", textSize: o.textSize });
+  const portrait = buildSheetFor(asset, method, ctx, o, host, { orientation: "portrait", textSize: o.textSize }, assetNo);
   const portraitFont = minTableFont(portrait);
-  if (portraitFont >= 11) return portrait;
-  const landscape = buildSheetFor(asset, method, ctx, o, host, { orientation: "landscape", textSize: o.textSize });
+  if (portraitFont >= READABLE_TABLE_FONT) return portrait;
+  const landscape = buildSheetFor(asset, method, ctx, o, host, { orientation: "landscape", textSize: o.textSize }, assetNo);
   const pickLandscape = minTableFont(landscape) > portraitFont;
   (pickLandscape ? portrait : landscape).forEach((p) => p.el.remove());
   return pickLandscape ? landscape : portrait;
 }
 
+/** أصغر خط يقبله «تلقائي» للطولي، وجدول التكلفة في صف واحد (بنسبة «حجم الجداول»). */
+const READABLE_TABLE_FONT = 11;
+
 function minTableFont(pages: ReportPage[]) {
   let min = 13;
   pages.forEach((p) =>
-    p.el.querySelectorAll<HTMLElement>("table.cmp").forEach((t) => {
+    p.el.querySelectorAll<HTMLElement>("table.cmp,table.cost-data").forEach((t) => {
       const f = parseFloat(t.dataset.font ?? t.style.fontSize);
       if (Number.isFinite(f)) min = Math.min(min, f);
     }),
   );
   return min;
+}
+
+/**
+ * يقيس جدول التكلفة في صف واحد على صفحة مؤقتة: هل يبقى خطه مقروءًا بعد الضبط؟ الحد نسبي لـ«حجم الجداول»
+ * (‎data-font‎ يبدأ من 14 × الحجم)، فاختيار حجم أصغر لا يمنع الصف الواحد وحده.
+ */
+function costFitsOneRow(
+  ctx: RenderContext,
+  asset: AssetReportAsset,
+  o: ReportImageOptions,
+  width: number,
+  perRow: number,
+  assetNumber: string | null,
+  host: HTMLElement,
+): boolean {
+  if (!asset.cost.has) return false;
+  const page = newPage(ctx, width, o);
+  page.classList.add(o.mode === "perAsset" ? "per-asset" : "combined-detail");
+  page.append(costBlock(ctx, asset, o, perRow, assetNumber, true).build());
+  host.append(page);
+  fitTables(page);
+  const font = parseFloat(page.querySelector<HTMLElement>("table.cost-single")?.dataset.font ?? "");
+  // لم يتسع إلا بتوسيع الصورة نفسها = لا يتسع في صف واحد
+  const widened = page.style.width !== `${width}px`;
+  page.remove();
+  const readable = Math.round(READABLE_TABLE_FONT * Math.min(1, o.tableScale / 100) * 100) / 100;
+  return !widened && Number.isFinite(font) && font >= readable;
 }
 
 function buildSheetFor(
@@ -1325,14 +1440,28 @@ function buildSheetFor(
   o: ReportImageOptions,
   host: HTMLElement,
   layout: ResolvedLayout,
+  assetNo?: number,
 ): ReportPage[] {
   const width = sheetWidth(layout);
+  // «رقم الأصل» في جداول الوضع المجمّع = رقمه في جدول الملخص (التفصيل يعرضه في بيانات الأصل كما كان)
+  const assetNumber =
+    o.mode === "combined"
+      ? assetNo != null
+        ? String(assetNo)
+        : (() => {
+            const index = ctx.model.assets.findIndex((item) => item.id === asset.id);
+            return index >= 0 ? String(index + 1) : DASH;
+          })()
+      : null;
   const maxHeight = Math.round(width * (layout.orientation === "landscape" ? 0.72 : 1.42));
   const perRow = Math.max(4, Math.round((width - 60) / (layout.orientation === "landscape" ? 150 : 140)));
   const specSingleRow = layout.orientation === "landscape";
   const blocks: Block[] = [];
   if (o.show.opinion && o.mode === "perAsset") blocks.push(opinionBlock(ctx, asset, method, o));
-  const showAssetData = o.show.spec && (o.mode === "perAsset" || method !== "market" || o.show.assetReference);
+  // المجمّع: فوق المقارنات حسب assetReference، وفوق التكلفة حسب costAssetData (أو إن أُخفي جدول الأسلوب، كي لا تفرغ الصورة)
+  const showAssetData =
+    o.show.spec &&
+    (o.mode === "perAsset" || (method === "market" ? o.show.assetReference : o.show.costAssetData || !o.show.table));
   if (showAssetData) {
     // لا يتكرر عمود في الصورة نفسها: الكمية تظهر في رأي القيمة، ونوع الأصل في الترويسة،
     // والسنة والحالة وغيرهما في جدول التكلفة إن كان ظاهرًا.
@@ -1344,10 +1473,17 @@ function buildSheetFor(
       ids: costCols.map((c) => c.id),
       labels: [...costCols.map((c) => c.label), ...(opinionShown ? [ctx.L("الكمية", "Quantity")] : [])],
     };
-    const b = specBlock(ctx, asset, o, specSingleRow ? Number.MAX_SAFE_INTEGER : perRow, specSingleRow, skip);
+    const b = specBlock(ctx, asset, o, specSingleRow ? Number.MAX_SAFE_INTEGER : perRow, specSingleRow, skip, assetNumber);
     if (b) blocks.push(b);
   }
-  if (o.show.table) blocks.push(method === "market" ? compBlock(ctx, asset, o) : costBlock(ctx, asset, o, perRow));
+  if (o.show.table) {
+    if (method === "market") blocks.push(compBlock(ctx, asset, o, assetNumber));
+    else {
+      // «احتواء»: جدول التكلفة في صف واحد ما دام خطه لا يقل عن حد «تلقائي»، وإلا الشرائح المعتادة
+      const single = o.containCellValues && costFitsOneRow(ctx, asset, o, width, perRow, assetNumber, host);
+      blocks.push(costBlock(ctx, asset, o, perRow, assetNumber, single));
+    }
+  }
   if (o.show.notes && o.mode === "perAsset") {
     const b = notesBlock(ctx, asset);
     if (b) blocks.push(b);

@@ -14,7 +14,7 @@
     "build": "next build",
     "start": "next start -p 3000",
     "lint": "next lint",
-    "test": "node --import tsx --test tests/mv-arabic-number-words.test.ts tests/mv-localized-number.test.ts tests/mv-asset-final-value.test.ts tests/mv-final-value-format.test.ts tests/mv-origin-guard.test.ts tests/mv-nest-proxy.test.ts tests/mv-engine-patches.test.ts tests/mv-asset-condition-adjustment.test.ts tests/mv-asset-comp-sync.test.ts",
+    "test": "node --import tsx --test tests/mv-arabic-number-words.test.ts tests/mv-localized-number.test.ts tests/mv-asset-final-value.test.ts tests/mv-final-value-format.test.ts tests/mv-origin-guard.test.ts tests/mv-nest-proxy.test.ts tests/mv-engine-patches.test.ts tests/mv-asset-condition-adjustment.test.ts tests/mv-asset-comp-sync.test.ts tests/mv-asset-report-image-order.test.ts",
     "test:report-custom-fields": "node --import tsx --test tests/report-custom-fields.test.ts",
     "test:report-templates": "node --import tsx --test tests/report-template-variables.test.ts tests/report-template-browser.test.ts",
     "test:report-sections": "node --import tsx --test tests/report-section-model-merge.test.ts tests/report-section-model-browser.test.ts",

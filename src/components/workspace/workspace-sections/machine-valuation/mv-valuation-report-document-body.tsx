@@ -44,10 +44,7 @@ import {
   reportSectionModelItemAnchor,
 } from "./mv-report-section-models";
 import type { MvReportTocRow } from "./mv-valuation-report-toc";
-import {
-  MV_VALUATION_ACCOUNTING_APPROACHES,
-  type MvValuationAccountingImage,
-} from "./mv-valuation-accounting-store";
+import type { MvValuationAccountingImage } from "./mv-valuation-accounting-store";
 import {
   resolveClientDocumentImageSrc,
   type MvClientDocumentImage,
@@ -91,6 +88,7 @@ import {
 } from "@/components/system-template-summary-table";
 import { MvReportTocPages } from "./mv-report-toc-pages";
 import { valueOpinionSentenceText } from "./mv-value-opinion-sentence";
+import { valuationSheetsInReportOrder } from "./mv-asset-report-image-order";
 import { useMvI18n } from "./mv-i18n";
 import { useToast } from "@/hooks/use-toast";
 
@@ -1898,12 +1896,8 @@ export function MvValuationReportDocumentBody({
         ? "grid-cols-3 grid-rows-3"
         : "grid-cols-2 grid-rows-2";
 
-  const valuationSheets = includeValuationAccountImages
-    ? MV_VALUATION_ACCOUNTING_APPROACHES.flatMap((approach) => {
-        const imgs = valuationAccountImages.filter((im) => im.approachId === approach.id);
-        return imgs.map((image) => ({ approach, image }));
-      })
-    : [];
+  // مجمّعة حسب الأسلوب كما كانت، والصور المولّدة بـ«ترتيب الأساليب» بترتيبها المخزّن (نفس ترتيب Word وPowerPoint)
+  const valuationSheets = includeValuationAccountImages ? valuationSheetsInReportOrder(valuationAccountImages) : [];
   // Pack consecutive valuation images that use the same page orientation into
   // one flowing annex. ReportFlowPages measures their real rendered heights,
   // so a second (or third) image uses the remaining vertical space instead of
